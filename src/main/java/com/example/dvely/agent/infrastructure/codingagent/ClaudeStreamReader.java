@@ -29,6 +29,7 @@ final class ClaudeStreamReader implements AbstractCliCodingAgentAdapter.StreamRe
     private final ObjectMapper json = new ObjectMapper();
     private final ActivityEmitter emitter;
     private volatile String answer;
+    private volatile RunUsage usage;
     /** 아직 중간 말인지 맺음말인지 모르는 마지막 말 */
     private String pendingText;
 
@@ -64,6 +65,7 @@ final class ClaudeStreamReader implements AbstractCliCodingAgentAdapter.StreamRe
             case "result" -> {
                 pendingText = null;
                 answer = resultText(event);
+                usage = usageOf(event);
             }
             default -> {
                 // system·user·스트림 조각 등은 보이지 않는다
@@ -78,6 +80,31 @@ final class ClaudeStreamReader implements AbstractCliCodingAgentAdapter.StreamRe
     @Override
     public String answer(String stdout) {
         return answer != null ? answer : stdout;
+    }
+
+    @Override
+    public RunUsage usage() {
+        return usage;
+    }
+
+    /**
+     * {@code result} 줄의 {@code usage}·{@code total_cost_usd}·{@code num_turns}. {@code usage}·{@code num_turns} 는 이 실행의 값이고,
+     * {@code total_cost_usd} 는 세션 누계다(이어 간 세션이면 앞 실행까지 — #600 PR-3 실측). 운영은 이어 가지 않으므로 이 실행의 값이다
+     */
+    private static RunUsage usageOf(JsonNode event) {
+        JsonNode usage = event.path("usage");
+        if (usage.isMissingNode() || !usage.isObject()) {
+            return null;
+        }
+        JsonNode cost = event.path("total_cost_usd");
+        JsonNode turns = event.path("num_turns");
+        return new RunUsage(
+                usage.path("input_tokens").asLong(0),
+                usage.path("cache_creation_input_tokens").asLong(0),
+                usage.path("cache_read_input_tokens").asLong(0),
+                usage.path("output_tokens").asLong(0),
+                cost.isNumber() ? cost.asDouble() : null,
+                turns.isInt() ? turns.asInt() : null);
     }
 
     private void activityOf(JsonNode block) {

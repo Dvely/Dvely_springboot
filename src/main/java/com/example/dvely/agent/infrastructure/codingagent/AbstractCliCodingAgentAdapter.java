@@ -93,6 +93,11 @@ abstract class AbstractCliCodingAgentAdapter implements CodingAgentPort {
         default String failure() {
             return null;
         }
+
+        /** What the run used, from the CLI's closing line, or {@code null} when it did not say (#600 PR-3) */
+        default RunUsage usage() {
+            return null;
+        }
     }
 
     @Override
@@ -116,6 +121,12 @@ abstract class AbstractCliCodingAgentAdapter implements CodingAgentPort {
         CodingAgentContainerRunner.ContainerRunOutcome outcome =
                 runWithProvisionRetry(command, List.copyOf(argv), credential, reader);
         String output = reader == null ? outcome.stdout() : reader.answer(outcome.stdout());
+        RunUsage usage = reader == null ? null : reader.usage();
+        if (usage != null) {
+            // The spend is the user's own key, so every run leaves its numbers — and these are what
+            // the session-resume measurement (#600 PR-3) compared.
+            log.info("{} 사용량 | workspace={} {}", cliName(), command.workspaceDir(), usage.summary());
+        }
 
         if (outcome.timedOut()) {
             log.warn("{} 실행 시간 초과: workspace={} timeout={}",

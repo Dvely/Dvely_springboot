@@ -152,7 +152,7 @@ DoD: 각 PR `./gradlew test` 통과 + FE 정본 repo(`/Users/otter/Dvely_FE_test
 - `ClaudeStreamReader`: `assistant` 줄의 `tool_use` 를 한 일로(Read → 읽기, Edit·Write·MultiEdit → 고치기, Bash → 명령 첫 줄, Grep·Glob → 찾기), `text` 는 다음 도구 호출이 오면 중간 말로 넘기고 `result` 가 오면 버린다(맺음말은 요약으로 따로 보인다). 마지막 `result` 줄의 `result` 가 답 — 예전 텍스트 출력과 같은 글. 파일 내용·도구 결과(`user` 줄)는 싣지 않는다. 대상은 실행의 키를 그대로 가리고 `SecretRedactor`(AI 키 모양 추가)도 거친다
 - `CodingAgentActivityLog` 가 한 일을 태스크 이벤트(`CODING_*`)로 남긴다. 지금 단계 정보를 달고, 실행당 60줄, 바로 앞과 같은 줄은 생략. 실패해도 실행은 계속. 끝난 뒤 `PREVIEW_STARTING` 한 줄
 - 모양은 고정 판 2.1.316 에서 찍어 확인했다(`--bare` 의 도구는 Bash·Edit·Read). 실측: 로컬 BE·FE + 사용자 키로 두 번 — 진행 줄이 실행 중 2~5초 간격으로 쌓이고 FE 타임라인이 고치지 않고 그린다
-- 세션 이어 가기는 PR-3
+- 세션 이어 가기 실측은 PR-3(아래)
 
 ### Codex (#600 PR-2, 2026-11-28)
 
@@ -161,6 +161,24 @@ DoD: 각 PR `./gradlew test` 통과 + FE 정본 repo(`/Users/otter/Dvely_FE_test
 - 실패 이유가 stdout 으로 간다 → `StreamReader.failure()` 를 실패한 실행의 `errorOutput` 으로. stderr 는 "Reading additional input from stdin..." 뿐이었다
 - 모양 실측: 키 없이 고정 판 0.153.2 를 가짜 Responses API(`-c model_provider=…`)에 붙였다. 운영 모델(gpt-5.6-luna)에서 Codex 는 도구를 JavaScript 한 칸(`exec`, 안에서 `tools.exec_command`·`tools.apply_patch`)으로 묶어 부르지만 `--json` 에는 안의 호출이 item 으로 하나씩 나온다. 모르는 모델 이름이면 도구 목록이 다르고(`exec_command` 직접) 경고 item(`error`) 이 하나 더 나온다. `rm -f` 같은 명령은 Codex 가 스스로 거절하고 item 을 남기지 않는다
 - `CodexStreamIntegrationTest`(`-Ddocker.it=true`, 키 불필요, Docker Desktop): 진짜 러너·CLI 로 명령·패치·맺음말, 키 거절 시 실패 이유를 확인
+
+## 세션 이어 가기 실측 (#600 PR-3, 2026-11-28)
+
+**결정: 지금은 넣지 않는다. 조건을 건 구현은 #715.** 후속 요청이 프롬프트 캐시가 살아 있는 동안(5분) 오면 절반으로 줄고, 넘으면 비용이 같다.
+
+- 방법: `ClaudeSessionResumeMeasurementTest`(측정, 두 겹 게이트). 빈 프로젝트에 할 일 앱을 만들고(세션을 `CLAUDE_CONFIG_DIR=/workspace/.claude-state` 에 남김) 그 직후 상태를 셋으로 복사해 같은 후속 요청("추가 버튼을 48px·남색·흰 글씨로, 완료 항목은 취소선·회색")을 ① 새로 ② `--resume` 바로 ③ 첫 실행 끝에서 6분 뒤 `--resume` 으로 돌렸다. 지시 틀·argv 는 운영 그대로(세션 관련만 바꿈)
+- 결과(2.1.316, claude-opus-5-5, 첫 실행 7차례 $0.1317):
+
+| 후속 요청 | 입력 | 캐시 쓰기 | 캐시 읽기 | 출력 | 차례 | 비용 | 시간 |
+|---|---|---|---|---|---|---|---|
+| 새로(지금, `--no-session-persistence`) | 12 | 4,116 | 14,470 | 1,878 | 6 | $0.0611 | 17.0초 |
+| 이어서, 바로(`--resume`) | 6 | 1,576 | 15,184 | 989 | 3 | $0.0307 | 10.1초 |
+| 이어서, 6분 뒤 | 6 | 8,768 | 8,001 | 977 | 3 | $0.0650 | 9.7초 |
+
+- 새로 돌리면 파일을 다시 찾아 읽는 두 차례가 더 든다. 6분 뒤에는 시스템 프롬프트 몫(약 8천)은 캐시에 남았지만(그사이 다른 실행이 데웠다) 대화 몫을 다시 썼다 — 정말 식으면 조금 더 든다
+- `result` 줄의 `total_cost_usd`·`modelUsage` 는 이어 간 세션이면 누계다. 실행 하나는 `usage` 로 본다
+- 이어 가기를 넣을 때 따질 것(#715): 앞 실행 뒤 작업 공간이 그대로인지(사용자가 그사이 push 하면 에이전트 기억이 낡는다), 세션 상태 보관(대화별·보존 기간·삭제), 도구 결과가 남으니 저장 전에 가리기, 신뢰할 수 없는 저장소가 넣은 지시가 다음 실행까지 남는 점, Codex `exec resume` 실측
+- 실행마다 사용량 로그(`RunUsage`)는 이 PR 에서 넣었다 — 이어 가기를 넣으면 같은 로그로 절감을 본다
 
 ## 향후 (현재 범위 밖)
 

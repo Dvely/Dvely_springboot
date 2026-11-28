@@ -15,6 +15,7 @@ import com.example.dvely.agent.application.port.out.CodingAgentCommand;
 import com.example.dvely.agent.application.port.out.CodingAgentResult;
 import com.example.dvely.agent.domain.value.AiProvider;
 import com.example.dvely.agent.infrastructure.codingagent.CodingAgentContainerRunner.ContainerRunOutcome;
+import com.example.dvely.support.CapturedLogs;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -155,6 +156,26 @@ class ClaudeCodeCliAdapterTest {
         assertThat(seen).containsExactly(
                 new CodingAgentActivity(CodingAgentActivity.Kind.READ, "styles.css"),
                 new CodingAgentActivity(CodingAgentActivity.Kind.EDIT, "styles.css"));
+    }
+
+    @Test
+    void leavesEachRunsUsageInTheLogBecauseTheSpendIsTheUsersKey() {
+        // #600 PR-3: the numbers only, never the text or the key
+        String result = "{\"type\":\"result\",\"subtype\":\"success\",\"num_turns\":3,\"result\":\"버튼을 키웠습니다.\","
+                + "\"total_cost_usd\":0.0307,\"usage\":{\"input_tokens\":6,\"cache_creation_input_tokens\":1576,"
+                + "\"cache_read_input_tokens\":15184,\"output_tokens\":989}}";
+        when(runner.run(any(), any(), anyList(), any(), any())).thenAnswer(invocation -> {
+            Consumer<String> lines = invocation.getArgument(4);
+            lines.accept(result);
+            return new ContainerRunOutcome(0, result, "", false);
+        });
+
+        var logs = CapturedLogs.of(AbstractCliCodingAgentAdapter.class, () -> adapter.run(command()));
+
+        assertThat(logs).extracting(event -> event.getFormattedMessage())
+                .anySatisfy(line -> assertThat(line).startsWith("Claude Code 사용량")
+                        .contains("input=6 cacheWrite=1576 cacheRead=15184 output=989 costUsd=0.0307 turns=3")
+                        .doesNotContain("버튼을 키웠습니다").doesNotContain(API_KEY));
     }
 
     @Test

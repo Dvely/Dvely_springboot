@@ -55,6 +55,8 @@ class CodexStreamReaderTest {
         // 맺음말은 요약으로 보이므로 진행 줄로 다시 넘기지 않고, 예전 텍스트 출력처럼 꾸밈을 그대로 둔 채 답이 된다
         assertThat(reader.answer("raw")).isEqualTo("제목을 **안녕**으로 바꾸고 남색 스타일을 더했습니다.");
         assertThat(reader.failure()).isNull();
+        // turn.completed 의 숫자 그대로. Codex 는 비용·차례 수를 알려 주지 않는다
+        assertThat(reader.usage()).isEqualTo(new RunUsage(400, 0, 0, 40, null, null));
     }
 
     @Test
@@ -92,6 +94,7 @@ class CodexStreamReaderTest {
         feed(captured("rejected-key.jsonl"));
 
         assertThat(seen).isEmpty();
+        assertThat(reader.usage()).isNull();
         assertThat(reader.failure())
                 .startsWith("unexpected status 401 Unauthorized: Incorrect API key provided")
                 .doesNotContain("Reconnecting");

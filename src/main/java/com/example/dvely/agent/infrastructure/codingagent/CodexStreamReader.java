@@ -45,6 +45,7 @@ final class CodexStreamReader implements AbstractCliCodingAgentAdapter.StreamRea
     /** {@code item.started} 에서 이미 넘긴 item — {@code item.completed} 에서 다시 넘기지 않는다 */
     private final Set<String> shown = new HashSet<>();
     private volatile String answer;
+    private volatile RunUsage usage;
     private volatile String lastMessage;
     private volatile String failure;
     private volatile String lastError;
@@ -80,6 +81,7 @@ final class CodexStreamReader implements AbstractCliCodingAgentAdapter.StreamRea
                 String closing = pendingText;
                 pendingText = null;
                 answer = closing != null ? closing : "Codex 가 남긴 말 없이 끝났습니다.";
+                usage = usageOf(event.path("usage"));
             }
             case "turn.failed" -> {
                 pendingText = null;
@@ -109,6 +111,25 @@ final class CodexStreamReader implements AbstractCliCodingAgentAdapter.StreamRea
     public String failure() {
         String reported = failure;
         return reported != null ? reported : emitter.masked(lastError);
+    }
+
+    @Override
+    public RunUsage usage() {
+        return usage;
+    }
+
+    /** {@code turn.completed} 의 {@code usage}. 비용·차례 수는 알려 주지 않는다 */
+    private static RunUsage usageOf(JsonNode usage) {
+        if (!usage.isObject()) {
+            return null;
+        }
+        return new RunUsage(
+                usage.path("input_tokens").asLong(0),
+                usage.path("cache_write_input_tokens").asLong(0),
+                usage.path("cached_input_tokens").asLong(0),
+                usage.path("output_tokens").asLong(0),
+                null,
+                null);
     }
 
     private void started(JsonNode item) {

@@ -138,7 +138,7 @@ public class CodingAgentWorkspaceBridge {
      * The agent gets a free-form prompt rather than the tool loop's system prompt, so the two
      * conventions the rest of the pipeline depends on have to be stated here or they do not hold.
      */
-    private String prompt(String instruction) {
+    static String prompt(String instruction) {
         return """
                 The project is at %s. Work only inside that directory — everything after you (the
                 preview, the change diff, the repository push, the deploy) looks there and nowhere
