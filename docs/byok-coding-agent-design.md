@@ -34,7 +34,7 @@ Anthropic 원문: "제3자 개발자가 자기 앱에 claude.ai 로그인을 제
 ## 아키텍처 (변형 A — 서버측 실행)
 
 - 작업(Task)마다 격리 Docker 컨테이너를 띄우고 그 안에서 공식 CLI를 헤드리스 구동:
-  - **Claude Code**: `ANTHROPIC_API_KEY` env + `claude --bare -p --permission-mode acceptEdits --permission-prompts none --setting-sources user --max-turns 40 --no-session-persistence --max-budget-usd 3 "<task>"` (#596, 아래 실측).
+  - **Claude Code**: `ANTHROPIC_API_KEY` env + `claude --bare -p --permission-mode acceptEdits --permission-prompts none --allowedTools "Bash(node --check *)" --setting-sources user --max-turns 40 --no-session-persistence --output-format stream-json --verbose --max-budget-usd 3 "<task>"` (#596·#600·#717, 아래 실측).
   - **Codex**: env 가 아니라 **로그인 단계**가 필요하다. `codex login --with-api-key`(키를 **stdin** 으로) 실행 후 `codex exec "<task>"`.
 
 > **인증 방식 실측 (2026-09-05, Claude Code 2.1.260 · codex-cli 0.153.2)**
@@ -179,6 +179,19 @@ DoD: 각 PR `./gradlew test` 통과 + FE 정본 repo(`/Users/otter/Dvely_FE_test
 - `result` 줄의 `total_cost_usd`·`modelUsage` 는 이어 간 세션이면 누계다. 실행 하나는 `usage` 로 본다
 - 이어 가기를 넣을 때 따질 것(#715): 앞 실행 뒤 작업 공간이 그대로인지(사용자가 그사이 push 하면 에이전트 기억이 낡는다), 세션 상태 보관(대화별·보존 기간·삭제), 도구 결과가 남으니 저장 전에 가리기, 신뢰할 수 없는 저장소가 넣은 지시가 다음 실행까지 남는 점, Codex `exec resume` 실측
 - 실행마다 사용량 로그(`RunUsage`)는 이 PR 에서 넣었다 — 이어 가기를 넣으면 같은 로그로 절감을 본다
+
+## 거절될 명령에 차례를 버리던 것 (#717, 2026-11-29)
+
+- `acceptEdits` 는 읽기·목록·Edit 를 허용하고 셸 쓰기(heredoc·리다이렉트)와 대부분의 명령을 거절한다. 에이전트는 그걸 모른 채 셸로 파일을 쓰려다 거절되고, 확인 명령(`node --check`)도 거절된 뒤 "확인을 허용받지 못했다" 고 주인에게 썼다
+- 권한 모드를 넓히지 않고 지시문으로 방을 알려 준다(Claude 만 — Edit 로 파일, 셸 쓰기 거절, `node --check` 가능). 허용은 `--allowedTools "Bash(node --check *)"` 하나 — 파싱만 하고 실행하지 않는다. `bypassPermissions` 는 root 에서 거부된다(위 "미해결 위험")
+- 지시문의 "Install dependencies if you need them" 을 뺐다. Claude 는 `npm install` 이 거절되고 dev·운영 egress 에 npm 저장소가 없다. 의존성은 package.json 에만 적게 하고, 끝난 뒤 브리지가 설치한다
+- 실측(같은 할 일 앱, `ClaudeToolRefusalMeasurementTest`):
+
+| | 거절된 도구 호출 | 차례 | 비용 | 시간 | 출력 토큰 |
+|---|---|---|---|---|---|
+| 고치기 전(§4.86 첫 실행) | 2(heredoc 쓰기·`node --check`) | 7 | $0.1317 | 40.8초 | 5,058 |
+| 고친 뒤 1 | 0 | 6 | $0.0795 | 22.7초 | 2,685 |
+| 고친 뒤 2 | 0 | 6 | $0.0725 | 23.1초 | 2,810 |
 
 ## 향후 (현재 범위 밖)
 
