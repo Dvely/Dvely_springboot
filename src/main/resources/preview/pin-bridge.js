@@ -6,6 +6,7 @@
  *
  * 기다리기만 한다: 부모 창(window.parent)이 보낸 {qeploy: 'pin', v: 1} 메시지에만 답하고, 답도
  * 부모에게만 보낸다. DOM 은 읽기만 한다(scroll 요청의 스크롤만 예외). 입력란에 친 값은 보내지 않는다.
+ * capture 는 지금 보이는 화면을 그림 한 장으로 돌려준다(변경 전후 비교) — 친 값은 그림에도 넣지 않는다.
  *
  * inspectPoint 는 agent-tools/packages/cli/src/share/pin-web.js 의 것을 글자 그대로 옮겼다.
  * PreviewPinBridgeSyncTest 가 두 본문이 같은지 본다 — CLI 쪽을 고치면 아래 BEGIN~END 를 같이 바꾼다.
@@ -23,7 +24,7 @@
   if (!parentWindow || parentWindow === window) return;
 
   var VERSION = 1;
-  var CAPS = ['point', 'rect', 'screen', 'hover', 'scroll'];
+  var CAPS = ['point', 'rect', 'screen', 'hover', 'scroll', 'capture'];
   // agent-tools/packages/cli/src/share/pin.js LIMIT 와 같다.
   var LIMIT = {
     text: 200, selector: 300, path: 300, label: 512, ancestors: 5, components: 8, hints: 5,
@@ -993,6 +994,122 @@ function inspectPoint(args) {
     return { x: x, y: y, w: Math.min(w, 1 - x), h: Math.min(h, 1 - y) };
   }
 
+  // ── 화면 찍기(변경 전후 비교) ──────────────────────────────────────────────
+  // 문서를 복제해 요소마다 계산된 스타일을 붙이고, SVG foreignObject 로 그려 캔버스에 옮긴다.
+  // 이 문서는 불투명 오리진이라 <img>·배경 그림·웹 글꼴은 그림에 옮길 수 없다(캔버스 오염) —
+  // 그림은 회색 칸으로, 글꼴은 대체 글꼴로 남는다. 입력란은 HTML 이 처음 준 값만(친 값은 넣지 않는다).
+  var CAPTURE_MAX_NODES = 5000;
+  var CAPTURE_TIMEOUT_MS = 5000;
+  var CAPTURE_SKIP = { script: 1, noscript: 1, template: 1, style: 1, link: 1, meta: 1, title: 1, base: 1 };
+  var CAPTURE_BOX = { img: 1, video: 1, canvas: 1, iframe: 1, picture: 1, object: 1, embed: 1 };
+
+  function styleText(cs) {
+    var out = '';
+    for (var i = 0; i < cs.length; i++) {
+      var name = cs[i];
+      out += name + ':' + cs.getPropertyValue(name) + ';';
+    }
+    // 그림은 한 장이다. 움직임이 첫 장면(투명 등)에서 멈추지 않게 끈다
+    return out + 'animation:none;transition:none;';
+  }
+
+  function cloneStyled(el, ctx) {
+    if (ctx.count++ > CAPTURE_MAX_NODES) return null;
+    var tag = el.tagName.toLowerCase();
+    if (CAPTURE_SKIP[tag]) return null;
+    var cs = window.getComputedStyle(el);
+    if (cs.display === 'none') return null;
+    if (CAPTURE_BOX[tag]) {
+      var box = document.createElement('div');
+      box.setAttribute('style', styleText(cs) + 'background:#e2e8f0;');
+      return box;
+    }
+    var copy = el.cloneNode(false);
+    copy.removeAttribute('id');
+    copy.setAttribute('style', styleText(cs));
+    if (tag === 'input') {
+      var kind = (el.getAttribute('type') || 'text').toLowerCase();
+      if (kind === 'checkbox' || kind === 'radio') {
+        if (el.checked) copy.setAttribute('checked', 'checked'); else copy.removeAttribute('checked');
+      }
+    }
+    var pseudos = ['::before', '::after'];
+    for (var p = 0; p < pseudos.length; p++) {
+      var ps = window.getComputedStyle(el, pseudos[p]);
+      var content = ps.getPropertyValue('content');
+      if (!content || content === 'none' || content === 'normal') continue;
+      var cls = 'qcap' + ctx.rules.length;
+      copy.setAttribute('class', ((copy.getAttribute('class') || '') + ' ' + cls).trim());
+      ctx.rules.push('.' + cls + pseudos[p] + '{' + styleText(ps) + '}');
+    }
+    if (tag === 'textarea') return copy; // 친 글은 그리지 않는다
+    for (var child = el.firstChild; child; child = child.nextSibling) {
+      if (child.nodeType === 1) {
+        var c = cloneStyled(child, ctx);
+        if (c) copy.appendChild(c);
+      } else if (child.nodeType === 3) {
+        copy.appendChild(document.createTextNode(child.nodeValue));
+      }
+    }
+    return copy;
+  }
+
+  function capture(maxWidth) {
+    return new Promise(function (resolve, reject) {
+      var body = document.body;
+      if (!body) {
+        reject(new Error('no body'));
+        return;
+      }
+      var timer = window.setTimeout(function () { reject(new Error('timeout')); }, CAPTURE_TIMEOUT_MS);
+      try {
+        var vw = window.innerWidth, vh = window.innerHeight;
+        var ctx = { count: 0, rules: [] };
+        var bodyCopy = cloneStyled(body, ctx);
+        var root = document.createElement('div');
+        var htmlStyle = window.getComputedStyle(document.documentElement);
+        root.setAttribute('style', 'width:' + vw + 'px;height:' + vh + 'px;overflow:hidden;position:relative;'
+          + 'background:' + htmlStyle.getPropertyValue('background-color') + ';');
+        var page = document.createElement('div');
+        page.setAttribute('style', 'position:absolute;left:' + (-(window.scrollX || 0)) + 'px;top:' + (-(window.scrollY || 0))
+          + 'px;width:' + Math.max(vw, document.documentElement.scrollWidth) + 'px;');
+        var sheet = document.createElement('style');
+        sheet.appendChild(document.createTextNode(ctx.rules.join('\n')));
+        root.appendChild(sheet);
+        if (bodyCopy) page.appendChild(bodyCopy);
+        root.appendChild(page);
+        var xml = new XMLSerializer().serializeToString(root);
+        var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + vw + '" height="' + vh + '">'
+          + '<foreignObject x="0" y="0" width="100%" height="100%">' + xml + '</foreignObject></svg>';
+        var img = new Image();
+        img.onload = function () {
+          try {
+            var scale = Math.min(window.devicePixelRatio || 1, maxWidth / vw);
+            var canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(vw * scale));
+            canvas.height = Math.max(1, Math.round(vh * scale));
+            var g = canvas.getContext('2d');
+            g.scale(scale, scale);
+            g.drawImage(img, 0, 0);
+            window.clearTimeout(timer);
+            resolve({ image: canvas.toDataURL('image/webp', 0.92), width: canvas.width, height: canvas.height });
+          } catch (e) {
+            window.clearTimeout(timer);
+            reject(e);
+          }
+        };
+        img.onerror = function () {
+          window.clearTimeout(timer);
+          reject(new Error('render'));
+        };
+        img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+      } catch (e) {
+        window.clearTimeout(timer);
+        reject(e);
+      }
+    });
+  }
+
   function reply(message) {
     message.qeploy = 'pin';
     message.v = VERSION;
@@ -1029,6 +1146,17 @@ function inspectPoint(args) {
         } else if (isRatio(data.x) && isRatio(data.y)) probe = { id: data.id, x: data.x, y: data.y };
         if (!probe) return;
         reply({ type: 'result', id: data.id, result: resolve(probe) });
+        return;
+      }
+      case 'capture': {
+        if (typeof data.id !== 'string' || !PROBE_ID.test(data.id)) return;
+        var maxWidth = typeof data.maxWidth === 'number' && isFinite(data.maxWidth)
+          ? Math.max(320, Math.min(2560, data.maxWidth)) : 1600;
+        capture(maxWidth).then(function (shot) {
+          reply({ type: 'capture', id: data.id, image: shot.image, width: shot.width, height: shot.height });
+        }, function () {
+          reply({ type: 'capture', id: data.id, image: null });
+        });
         return;
       }
       case 'scroll':
