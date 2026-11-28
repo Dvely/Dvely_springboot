@@ -1,20 +1,14 @@
 package com.example.dvely.agent.infrastructure.codingagent;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-import com.example.dvely.auth.infrastructure.config.EncryptProperties;
-import com.example.dvely.auth.infrastructure.persistence.converter.AesEncryptor;
+import com.example.dvely.agent.domain.value.AiProvider;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.sql.Connection;
-import java.sql.DriverManager;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -39,9 +33,7 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
  * 관련만 바꾼다. 세션 파일은 {@code CLAUDE_CONFIG_DIR} 로 작업 공간 안({@code /workspace/.claude-state}, 프로젝트 밖)에
  * 둔다.</p>
  *
- * <p>키: {@code QEPLOY_IT_ANTHROPIC_API_KEY} 가 있으면 그것을, 없으면 로컬 DB 에 등록된 사용자 키를
- * ({@code QEPLOY_MEASURE_KEY_USER_ID}, 앱과 같은 {@code DB_URL}·{@code DB_USERNAME}·{@code DB_PASSWORD}·{@code ENCRYPT_SECRET})
- * 앱과 같은 복호화로 메모리에서만 꺼낸다. 키는 어디에도 찍지 않는다.</p>
+ * <p>키는 {@link MeasurementKey} 가 꺼낸다. 어디에도 찍지 않는다.</p>
  */
 @EnabledIfSystemProperty(named = "docker.it", matches = "true")
 @EnabledIfEnvironmentVariable(named = "QEPLOY_MEASURE_RESUME", matches = "true")
@@ -62,7 +54,7 @@ class ClaudeSessionResumeMeasurementTest {
 
     @Test
     void 후속_요청을_새로_돌릴_때와_세션을_이어_돌릴_때의_사용량() throws Exception {
-        String key = anthropicKey();
+        String key = MeasurementKey.anthropic();
         CodingAgentProperties properties = new CodingAgentProperties(); // production defaults
         CodingAgentContainerRunner runner = new CodingAgentContainerRunner(properties);
         Path root = Files.createTempDirectory(Path.of("/tmp"), "qeploy-resume-measure-").toRealPath();
@@ -129,7 +121,7 @@ class ClaudeSessionResumeMeasurementTest {
         if (budget != null && !budget.isBlank()) {
             argv.addAll(List.of("--max-budget-usd", budget.strip()));
         }
-        argv.add(CodingAgentWorkspaceBridge.prompt(instruction));
+        argv.add(CodingAgentWorkspaceBridge.prompt(AiProvider.CLAUDE_CODE, instruction));
 
         List<String> activities = new ArrayList<>();
         ClaudeStreamReader reader = new ClaudeStreamReader(activity -> activities.add(activity.toString()), key);
@@ -205,24 +197,4 @@ class ClaudeSessionResumeMeasurementTest {
         return to;
     }
 
-    private static String anthropicKey() throws Exception {
-        String direct = System.getenv("QEPLOY_IT_ANTHROPIC_API_KEY");
-        if (direct != null && !direct.isBlank()) {
-            return direct;
-        }
-        String userId = System.getenv("QEPLOY_MEASURE_KEY_USER_ID");
-        assumeTrue(userId != null && userId.matches("\\d+"), "키가 없어 측정을 건너뜁니다.");
-        try (Connection connection = DriverManager.getConnection(
-                System.getenv("DB_URL"), System.getenv("DB_USERNAME"), System.getenv("DB_PASSWORD"));
-             PreparedStatement select = connection.prepareStatement(
-                     "select encrypted_api_key from ai_provider_credentials where user_id = ? and provider = 'ANTHROPIC'")) {
-            select.setLong(1, Long.parseLong(userId));
-            try (ResultSet rows = select.executeQuery()) {
-                assumeTrue(rows.next(), "그 사용자에게 Anthropic 키가 없습니다.");
-                String encrypted = rows.getString(1);
-                return new AesEncryptor(new EncryptProperties(System.getenv("ENCRYPT_SECRET")))
-                        .convertToEntityAttribute(encrypted);
-            }
-        }
-    }
 }

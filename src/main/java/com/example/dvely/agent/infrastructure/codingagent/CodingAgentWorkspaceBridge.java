@@ -97,7 +97,7 @@ public class CodingAgentWorkspaceBridge {
             // /workspace/app for it too — the same path every other step in the pipeline uses.
             CodingAgentResult result;
             try {
-                result = executionService.run(userId, provider, prompt(instruction), hostWorkspace.toString(), onActivity);
+                result = executionService.run(userId, provider, prompt(provider, instruction), hostWorkspace.toString(), onActivity);
             } finally {
                 slot.close();
             }
@@ -137,25 +137,56 @@ public class CodingAgentWorkspaceBridge {
     /**
      * The agent gets a free-form prompt rather than the tool loop's system prompt, so the two
      * conventions the rest of the pipeline depends on have to be stated here or they do not hold.
+     *
+     * <p>It also has to describe the room the agent is actually in. "Install dependencies if you
+     * need them" used to be here, but neither agent can: Claude Code's {@code acceptEdits} refuses
+     * {@code npm install}, and the dev and prod egress allowlists do not include the registry. The
+     * install happens after the run anyway ({@link #reinstallDependencies}). Measured on Claude
+     * Code 2.1.316 (#600 PR-3): the agent spent turns on a heredoc write and a {@code node --check}
+     * that were refused, then told the owner it "could not get permission to run a check".</p>
      */
-    static String prompt(String instruction) {
+    static String prompt(AiProvider provider, String instruction) {
         return """
                 The project is at %s. Work only inside that directory — everything after you (the
                 preview, the change diff, the repository push, the deploy) looks there and nowhere
                 else, so files written elsewhere are silently lost.
 
-                Implement what is requested, completely. Install dependencies if you need them.
-                Do NOT start a preview or development server: serving is handled after you finish.
-
+                Implement what is requested, completely. If you need a package, add it to
+                package.json — dependencies are installed after you finish, so do not install them
+                yourself. Do NOT start a preview or development server: serving is handled after you
+                finish.
+                %s
                 When you are done, reply with a short summary for the person who asked — the owner
                 of the app, not a developer. Say what the app can do now, in plain terms. Do not
-                mention file paths, frameworks, containers, or build output. Write the summary in
-                the language the request below names for the reply, or else the language it is
-                written in (Korean if you cannot tell) — it is shown to that person as-is.
+                mention file paths, frameworks, containers, or build output, and do not describe what
+                you could or could not run here: the app is built and opened in the preview right
+                after you finish. Write the summary in the language the request below names for the
+                reply, or else the language it is written in (Korean if you cannot tell) — it is
+                shown to that person as-is.
 
                 Request:
                 %s
-                """.formatted(ContainerPaths.APP_DIR, instruction);
+                """.formatted(ContainerPaths.APP_DIR, toolsNote(provider), instruction);
+    }
+
+    /**
+     * What this agent's own tools allow, where it differs from what the agent would assume. Only
+     * Claude Code needs one: its permission mode lets it read, list and edit, refuses shell writes
+     * and most other commands, and allows {@code node --check} (a syntax check that runs nothing —
+     * see {@code qeploy.coding-agent.claude.argv-prefix}). Codex runs its shell unrestricted inside
+     * the container.
+     */
+    private static String toolsNote(AiProvider provider) {
+        if (provider != AiProvider.CLAUDE_CODE) {
+            return "";
+        }
+        return """
+
+                Create and change files with the Edit tool (an empty old_string creates a new file).
+                Shell commands that write files — redirection, heredocs, scripts — are refused here,
+                and so are most other commands. Reading and listing files works, and
+                `node --check <file>` checks a script's syntax without running it.
+                """;
     }
 
     private Path createHostWorkspace() {

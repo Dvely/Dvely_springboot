@@ -2090,6 +2090,22 @@ npm 의 `@qeploy/cli` 는 0.1.4 라 `share`(§4.60~§4.62)가 없다. client·mc
 - 실측: 전용 시뮬레이터의 3행 SwiftUI `List`(임시 앱, 실측 뒤 지움) → 「고르기」·「팀」 모두 `peers 3/3`. Android 는 픽스처(디스크 여유로 에뮬레이터 못 띄움)
 - 테스트: CLI 425(새 5 — Android 목록 카드·같은 `resource-id`·플랫폼 id 제외, iOS `Cell`·이름 없는 행, 규칙 없으면 세지 않음)
 
+## 4.87 Claude Code 가 거절될 명령에 차례를 버리던 것 (Issue #717, 2026-11-29)
+
+§4.86 실측에서 본 것: 에이전트가 셸로 파일을 쓰려다(heredoc) 거절되고 `node --check` 도 거절된 뒤, 결과 요약에 "확인용 실행을 이 환경에서 허용받을 수 없었습니다" 라고 썼다(그대로 사용자 채팅에 보인다). 지시문의 "Install dependencies if you need them" 도 실제와 달랐다 — Claude 는 `acceptEdits` 라 `npm install` 이 거절되고, dev·운영 egress 에는 npm 저장소가 없다. 의존성은 끝난 뒤 브리지가 설치한다. 마이그레이션·API 변경 없음.
+
+- 지시문(`CodingAgentWorkspaceBridge.prompt(provider, instruction)`): 의존성은 package.json 에만 적고 설치하지 않기, 요약에 여기서 무엇을 돌릴 수 있었는지 쓰지 않기(앱은 끝난 뒤 프리뷰에서 열린다). Claude Code 에만 도구 안내 한 단락 — 파일은 Edit 로(빈 `old_string` 이면 새 파일), 셸 쓰기·대부분의 명령은 거절, 읽기·목록과 `node --check <file>` 는 된다. Codex 는 셸 제한이 없어 안내를 받지 않는다
+- Claude argv 에 `--allowedTools "Bash(node --check *)"`(프로퍼티 기본값·dev·prod yml). 실행하지 않는 문법 검사만 더한다. 이 플래그는 목록을 받으므로 다른 플래그 앞에 둔다(맨 끝이면 지시까지 삼킨다)
+- 실측(2.1.316, claude-opus-5-5, 같은 "할 일 앱 만들기", 하네스 `ClaudeToolRefusalMeasurementTest` — `-Ddocker.it=true` + `QEPLOY_MEASURE_TOOLS=true`, 거절 수는 `result` 줄의 `permission_denials`):
+
+| | 거절된 도구 호출 | 차례 | 비용 | 시간 | 출력 토큰 |
+|---|---|---|---|---|---|
+| 고치기 전(§4.86 첫 실행) | 2(heredoc 쓰기·`node --check`) | 7 | $0.1317 | 40.8초 | 5,058 |
+| 고친 뒤 1 | 0 | 6 | $0.0795 | 22.7초 | 2,685 |
+| 고친 뒤 2 | 0 | 6 | $0.0725 | 23.1초 | 2,810 |
+
+- 고친 뒤 두 번 모두 `ls` → Edit 셋 → `node --check app.js` 로 끝났고 요약에 실행 가능 여부가 없다. 출력이 절반인 것은 거절될 heredoc 에 파일 전체를 한 번 더 쓰던 몫이 빠져서다. 고치기 전은 한 번뿐이라 비교는 대략이다
+
 ## 4.86 세션 이어 가기 실측·결정 + 실행마다 사용량 로그 (Issue #600 PR-3, 2026-11-28)
 
 같은 대화의 후속 요청을 Claude Code 세션 이어 가기로 돌리면 얼마나 줄어드는지 사용자 키로 실측했다. **결정: 지금은 넣지 않는다.** 캐시가 살아 있는 동안(5분)의 후속 요청만 절반으로 줄고, 넘으면 비용이 같다. 조건을 건 구현은 #715(대회 뒤). 마이그레이션·API 변경 없음.
@@ -2107,7 +2123,7 @@ npm 의 `@qeploy/cli` 는 0.1.4 라 `share`(§4.60~§4.62)가 없다. client·mc
 - 읽는 법: 새로 돌리면 에이전트가 파일을 다시 찾아 읽는다(`ls`·`cat` 두 차례). 이어 가면 바로 고친다. 6분 뒤에는 대화 부분 캐시가 식어 다시 쓰므로(8,768) 비용이 새로와 같다 — 시간·차례만 적다. 세 결과 모두 요청대로 고쳤다
 - 함정: 이어 간 실행의 `total_cost_usd`·`modelUsage` 는 **세션 누계**다(출력 6,047 = 첫 실행 5,058 + 이번 989). 실행 하나의 값은 `usage`, 비용은 차이로 셈했다. 운영은 이어 가지 않으므로 지금 로그의 비용은 실행 하나의 값이다
 - 보관할 것: 세션 상태 160KB(세션 JSONL 76KB, 에이전트가 쓴 파일 내용 포함). 키·키 조각은 없었다(`sk-ant-`·`ANTHROPIC_API_KEY`·`customApiKeyResponses` 없음)
-- 관찰: `acceptEdits` 라 셸로 파일 쓰기(`cat > … <<EOF`, `python3 -`)와 `node --check` 가 막혀 에이전트가 한두 차례를 버리고, 맺음말에 "확인용 실행을 허용받을 수 없었다" 고 쓴다. 이어 가기와 무관 — 따로 볼 일
+- 관찰: `acceptEdits` 라 셸로 파일 쓰기(`cat > … <<EOF`, `python3 -`)와 `node --check` 가 막혀 에이전트가 한두 차례를 버리고, 맺음말에 "확인용 실행을 허용받을 수 없었다" 고 쓴다. 이어 가기와 무관 — §4.87(#717)에서 고쳤다
 
 ## 4.85 코딩 에이전트 진행 실시간 표시 — Codex (Issue #600 PR-2, 2026-11-28)
 

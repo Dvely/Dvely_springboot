@@ -63,6 +63,7 @@ class ClaudeCodeCliAdapterTest {
                 "claude", "--bare", "-p",
                 "--permission-mode", "acceptEdits",
                 "--permission-prompts", "none",
+                "--allowedTools", "Bash(node --check *)",
                 "--setting-sources", "user",
                 "--max-turns", "40",
                 "--no-session-persistence",
