@@ -46,6 +46,25 @@ class LostPreviewApprovalSweeperTest {
     }
 
     @Test
+    @DisplayName("같은 프로젝트의 다음 작업이 프리뷰를 이어 받았으면 '결정이 없어 정리' 가 아니라 그대로 말하고 마친다")
+    void aPreviewHandedOverToTheNextTaskIsNotReportedAsLost() {
+        when(taskStore.findResultApprovalWaitingTaskIds()).thenReturn(List.of("task-1"));
+        when(previewSessionService.findByTaskId("task-1")).thenReturn(Optional.empty());
+        when(taskStore.get("task-1")).thenReturn(new com.example.dvely.agent.application.dto.AgentTask(
+                "task-1", 7L, 11L, 21L, com.example.dvely.agent.application.dto.TaskStatus.WAITING_RESULT_APPROVAL,
+                null, null, null, null, java.time.Instant.now()));
+        PreviewSessionInfo adopted = mock(PreviewSessionInfo.class);
+        when(adopted.taskId()).thenReturn("task-2");
+        when(previewSessionService.findActiveByProject(11L, 7L)).thenReturn(Optional.of(adopted));
+        when(orchestrator.finishApprovalTaskHandedOver("task-1")).thenReturn(true);
+
+        sweeper().sweep();
+
+        verify(orchestrator).finishApprovalTaskHandedOver("task-1");
+        verify(orchestrator, never()).abandonApprovalTaskWithLostPreview("task-1", properties.getApprovalHold());
+    }
+
+    @Test
     @DisplayName("사유에 쓸 hold 값은 설정에서 온다 — 문구와 설정이 어긋나지 않게")
     void passesTheConfiguredHoldSoTheReasonMatchesConfiguration() {
         properties.setApprovalHold(Duration.ofHours(2));
