@@ -112,7 +112,11 @@ public class CodingAgentProperties {
      *
      * A -p run with no permission mode denies every write, so acceptEdits lets it edit files and run
      * filesystem commands inside the working directory while other shell commands stay denied, and
-     * --permission-prompts none tells it not to retry what was denied. --output-format stream-json
+     * --permission-prompts none tells it not to retry what was denied. --allowedTools adds one command
+     * on top: node --check, a syntax check that parses a script without running it, so the agent can
+     * check what it wrote — without it the agent's check was refused and it told the owner it "could
+     * not get permission" (#600 PR-3 measurement). The rule is a prefix pattern and the flag takes a
+     * list, so it stays ahead of another flag, never last. --output-format stream-json
      * prints one JSON event per line so the run's progress can be shown while it runs (#600); the
      * CLI refuses it in print mode without --verbose, which adds nothing else to stdout. Turns are capped here and
      * estimated spend by maxBudgetUsd, because the spend is the user's own key.
@@ -124,6 +128,7 @@ public class CodingAgentProperties {
     private Cli claude = Cli.withBudget(List.of("claude", "--bare", "-p",
             "--permission-mode", "acceptEdits",
             "--permission-prompts", "none",
+            "--allowedTools", "Bash(node --check *)",
             "--setting-sources", "user",
             "--max-turns", "40",
             "--no-session-persistence",

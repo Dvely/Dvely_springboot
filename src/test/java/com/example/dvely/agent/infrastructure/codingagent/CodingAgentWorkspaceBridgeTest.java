@@ -140,7 +140,29 @@ class CodingAgentWorkspaceBridgeTest {
         // 서버를 띄우면 프리뷰 실행기와 충돌한다.
         assertThat(prompt.getValue()).contains("Do NOT start a preview");
         // 요약은 그대로 채팅의 결과 메시지가 된다. 언어를 적지 않으면 지시문 언어(영어)로 답한다(#469).
-        assertThat(prompt.getValue()).contains("the language the request below names for the reply, or else the language it is\nwritten in (Korean if you cannot tell)");
+        String oneLine = prompt.getValue().replaceAll("\\s+", " ");
+        assertThat(oneLine).contains("the language the request below names for the reply, or else the language it is written in (Korean if you cannot tell)");
+        // 의존성은 끝난 뒤 설치한다 — 에이전트는 설치할 수 없다(Claude 권한·dev/prod egress)
+        assertThat(oneLine).contains("add it to package.json").doesNotContain("Install dependencies if you need them");
+        // 여기서 무엇을 돌릴 수 있었는지는 주인에게 할 말이 아니다(#600 PR-3 실측: "확인용 실행을 허용받을 수 없었다")
+        assertThat(oneLine).contains("do not describe what you could or could not run here");
+        // Codex 는 셸에 제한이 없으니 Claude 의 도구 안내를 받지 않는다
+        assertThat(oneLine).doesNotContain("Edit tool");
+    }
+
+    @Test
+    void tellsClaudeCodeWhichOfItsToolsWorkHere() {
+        runWith(CodingAgentResult.succeeded("done", ""));
+
+        bridge.run("container-1", 7L, AiProvider.CLAUDE_CODE, "버튼 색을 바꿔줘");
+
+        ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
+        verify(executionService).run(any(), any(), prompt.capture(), anyString(), nullable(Consumer.class));
+        // 실측(2.1.316): 셸로 파일을 쓰려다 거절돼 차례를 버렸다. 허용한 node --check 도 알려야 쓴다
+        String oneLine = prompt.getValue().replaceAll("\\s+", " ");
+        assertThat(oneLine).contains("Create and change files with the Edit tool")
+                .contains("heredocs")
+                .contains("`node --check <file>`");
     }
 
     @Test
