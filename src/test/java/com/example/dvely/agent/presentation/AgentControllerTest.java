@@ -63,7 +63,8 @@ class AgentControllerTest {
                 mock(AgentEventStreamService.class),
                 mock(AiProviderQueryService.class),
                 // 실물을 쓴다 — #57 의 retryable 조립 규칙이 이 서비스로 옮겨졌다(#619).
-                new TaskStatusQueryService(taskStore, agentOrchestrator)
+                new TaskStatusQueryService(taskStore, agentOrchestrator),
+                mock(com.example.dvely.agent.application.service.PreviewRevertService.class)
         );
         task = new AgentTask(
                 "task-1",

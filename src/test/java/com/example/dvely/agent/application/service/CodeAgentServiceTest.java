@@ -96,6 +96,7 @@ class CodeAgentServiceTest {
     @Mock private com.example.dvely.chat.application.pin.PreviewPinService previewPinService;
     @Mock private PreviewPinSourceFinder previewPinSourceFinder;
     @Mock private CodingAgentActivityLog codingAgentActivityLog;
+    @Mock private PreviewSnapshotService previewSnapshotService;
 
     private CodeAgentService service;
 
@@ -130,7 +131,8 @@ class CodeAgentServiceTest {
                 containerFileWriter,
                 previewPinService,
                 previewPinSourceFinder,
-                codingAgentActivityLog
+                codingAgentActivityLog,
+                previewSnapshotService
         );
         when(previewSessionService.acquire(TASK_ID)).thenReturn(previewSession());
         // Lenient because each test drives one provider and leaves the other two routes unused.
@@ -511,6 +513,61 @@ class CodeAgentServiceTest {
         assertThat(instruction.getValue())
                 .startsWith("Create a new single-page project with a title and a button.")
                 .endsWith("Write your closing summary for them in Korean, even though this instruction may be in another language.");
+    }
+
+    @Test
+    void theFilesBeforeTheChangeAreKeptBeforeTheAgentTouchesThem() {
+        // 변경 전후를 비교한 사람이 "되돌리기" 를 고를 수 있게, 에이전트가 고치기 전에 떠 둔다
+        UserLimitExceededException stop = new UserLimitExceededException(
+                ErrorCode.CODING_AGENT_CAPACITY_EXCEEDED, "멈춤");
+        when(codingAgentWorkspaceBridge.run(eq(CONTAINER_ID), eq(USER_ID), eq(AiProvider.CLAUDE_CODE), anyString(), any()))
+                .thenThrow(stop);
+        AgentStep step = new AgentStep(AgentType.CODE, Map.of("instruction", "저장 버튼을 크게"));
+
+        assertThatThrownBy(() -> service.execute(step, AiProvider.CLAUDE_CODE, USER_ID, null, TASK_ID)).isSameAs(stop);
+
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(previewSnapshotService, codingAgentWorkspaceBridge);
+        order.verify(previewSnapshotService).take(TASK_ID, CONTAINER_ID);
+        order.verify(codingAgentWorkspaceBridge).run(eq(CONTAINER_ID), eq(USER_ID), eq(AiProvider.CLAUDE_CODE), anyString(), any());
+    }
+
+    @Test
+    void aProjectWithoutARepositoryAdoptsItsLivePreviewBeforeTheContainerIsAcquired() {
+        // 저장소가 없으면 앞 작업이 만든 앱은 프리뷰 컨테이너 안에만 있다. 새 빈 컨테이너가 아니라 그것을 이어 받는다
+        Long projectId = 11L;
+        com.example.dvely.project.domain.model.Project project = org.mockito.Mockito.mock(
+                com.example.dvely.project.domain.model.Project.class);
+        when(project.getSourceRepository()).thenReturn(null);
+        when(projectRepository.findByIdAndOwnerUserId(projectId, USER_ID)).thenReturn(java.util.Optional.of(project));
+        UserLimitExceededException stop = new UserLimitExceededException(
+                ErrorCode.CODING_AGENT_CAPACITY_EXCEEDED, "멈춤");
+        when(codingAgentWorkspaceBridge.run(eq(CONTAINER_ID), eq(USER_ID), eq(AiProvider.CLAUDE_CODE), anyString(), any()))
+                .thenThrow(stop);
+
+        assertThatThrownBy(() -> service.execute(new AgentStep(AgentType.CODE, Map.of("instruction", "저장 버튼을 크게")),
+                AiProvider.CLAUDE_CODE, USER_ID, projectId, TASK_ID)).isSameAs(stop);
+
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(previewSessionService);
+        order.verify(previewSessionService).adoptProjectPreview(TASK_ID);
+        order.verify(previewSessionService).acquire(TASK_ID);
+    }
+
+    @Test
+    void aProjectWithARepositoryDoesNotAdoptAndKeepsCloningFromIt() {
+        Long projectId = 11L;
+        com.example.dvely.project.domain.model.Project project = org.mockito.Mockito.mock(
+                com.example.dvely.project.domain.model.Project.class);
+        when(project.getSourceRepository()).thenReturn("owner/repo");
+        when(projectRepository.findByIdAndOwnerUserId(projectId, USER_ID)).thenReturn(java.util.Optional.of(project));
+
+        try {
+            service.execute(new AgentStep(AgentType.CODE, Map.of("instruction", "x")),
+                    AiProvider.CLAUDE_CODE, USER_ID, projectId, TASK_ID);
+        } catch (RuntimeException ignored) {
+            // 저장소 받기는 이 테스트의 목들로는 끝까지 가지 않는다. 이어 받지 않았는지만 본다
+        }
+
+        verify(previewSessionService, never()).adoptProjectPreview(anyString());
     }
 
     // ── write_file 결과가 모델에게 그대로 간다(#617) ─────────────────────────────
