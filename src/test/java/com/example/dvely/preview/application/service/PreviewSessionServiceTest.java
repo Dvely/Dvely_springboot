@@ -437,6 +437,86 @@ class PreviewSessionServiceTest {
                 new JwtProperties("test-secret-key-that-is-long-enough-32", 3600000L, 7200000L));
     }
 
+    // ── 저장소 없는 프로젝트의 후속 작업은 살아 있는 프리뷰를 이어 받는다 ─────────────────────────
+
+    private AgentTask taskOf(String taskId, TaskStatus status, Long conversationId) {
+        return new AgentTask(taskId, 1L, 11L, conversationId, status, null, null, null, null, Instant.now());
+    }
+
+    private PreviewSessionEntity activeSessionOf(String taskId) {
+        return new PreviewSessionEntity(
+                "session-1", "token-1", 1L, 11L, 21L, taskId, "container-1", "172.18.0.2",
+                "https://preview.qeploy.test/api/v1/previews/session-1/token-1/",
+                java.time.LocalDateTime.now().plusMinutes(30),
+                PreviewSessionStatus.ACTIVE
+        );
+    }
+
+    @Test
+    void aFollowUpTaskAdoptsTheProjectsLivePreviewOnceThePreviousTaskIsDone() {
+        // 앞 작업이 만든 앱은 그 컨테이너 안에만 있다. 새 빈 컨테이너를 만들면 "이 버튼만 크게" 가 빈 작업 공간에서 시작한다
+        SpringDataPreviewSessionRepository repository = mock(SpringDataPreviewSessionRepository.class);
+        DockerContainerService dockerService = mock(DockerContainerService.class);
+        TaskStore taskStore = mock(TaskStore.class);
+        PreviewSessionService service = new PreviewSessionService(
+                repository, dockerService, taskStore, properties(), gatewayUrlResolver(), accessCookies(),
+                mock(PreviewRuntimeConfigService.class), mock(PreviewCapacity.class));
+        PreviewSessionEntity session = activeSessionOf("task-1");
+        when(taskStore.get("task-2")).thenReturn(taskOf("task-2", TaskStatus.RUNNING, 22L));
+        when(taskStore.get("task-1")).thenReturn(taskOf("task-1", TaskStatus.WAITING_RESULT_APPROVAL, 21L));
+        when(repository.findByTaskIdAndStatus("task-2", PreviewSessionStatus.ACTIVE.name())).thenReturn(Optional.empty());
+        when(repository.findFirstByProjectIdAndOwnerUserIdAndStatusOrderByLastAccessedAtDesc(11L, 1L, PreviewSessionStatus.ACTIVE.name()))
+                .thenReturn(Optional.of(session));
+        when(dockerService.isContainerRunning("container-1")).thenReturn(true);
+
+        assertThat(service.adoptProjectPreview("task-2")).isTrue();
+
+        assertThat(session.getTaskId()).isEqualTo("task-2");
+        assertThat(session.getConversationId()).isEqualTo(22L);
+        assertThat(session.getContainerId()).isEqualTo("container-1");
+        verify(repository).save(session);
+        verify(dockerService, never()).createAndStartContainer(any(), any(), any(), any(), any(), any(), anyLong());
+    }
+
+    @Test
+    void aPreviewStillInUseByARunningTaskIsNotAdopted() {
+        SpringDataPreviewSessionRepository repository = mock(SpringDataPreviewSessionRepository.class);
+        DockerContainerService dockerService = mock(DockerContainerService.class);
+        TaskStore taskStore = mock(TaskStore.class);
+        PreviewSessionService service = new PreviewSessionService(
+                repository, dockerService, taskStore, properties(), gatewayUrlResolver(), accessCookies(),
+                mock(PreviewRuntimeConfigService.class), mock(PreviewCapacity.class));
+        PreviewSessionEntity session = activeSessionOf("task-1");
+        when(taskStore.get("task-2")).thenReturn(taskOf("task-2", TaskStatus.RUNNING, 21L));
+        when(taskStore.get("task-1")).thenReturn(taskOf("task-1", TaskStatus.RUNNING, 21L));
+        when(repository.findByTaskIdAndStatus("task-2", PreviewSessionStatus.ACTIVE.name())).thenReturn(Optional.empty());
+        when(repository.findFirstByProjectIdAndOwnerUserIdAndStatusOrderByLastAccessedAtDesc(11L, 1L, PreviewSessionStatus.ACTIVE.name()))
+                .thenReturn(Optional.of(session));
+        when(dockerService.isContainerRunning("container-1")).thenReturn(true);
+
+        assertThat(service.adoptProjectPreview("task-2")).isFalse();
+        assertThat(session.getTaskId()).isEqualTo("task-1");
+        verify(repository, never()).save(any(PreviewSessionEntity.class));
+    }
+
+    @Test
+    void aDeadContainerIsNotAdopted() {
+        SpringDataPreviewSessionRepository repository = mock(SpringDataPreviewSessionRepository.class);
+        DockerContainerService dockerService = mock(DockerContainerService.class);
+        TaskStore taskStore = mock(TaskStore.class);
+        PreviewSessionService service = new PreviewSessionService(
+                repository, dockerService, taskStore, properties(), gatewayUrlResolver(), accessCookies(),
+                mock(PreviewRuntimeConfigService.class), mock(PreviewCapacity.class));
+        when(taskStore.get("task-2")).thenReturn(taskOf("task-2", TaskStatus.RUNNING, 21L));
+        when(repository.findByTaskIdAndStatus("task-2", PreviewSessionStatus.ACTIVE.name())).thenReturn(Optional.empty());
+        when(repository.findFirstByProjectIdAndOwnerUserIdAndStatusOrderByLastAccessedAtDesc(11L, 1L, PreviewSessionStatus.ACTIVE.name()))
+                .thenReturn(Optional.of(activeSessionOf("task-1")));
+        when(dockerService.isContainerRunning("container-1")).thenReturn(false);
+
+        assertThat(service.adoptProjectPreview("task-2")).isFalse();
+        verify(repository, never()).save(any(PreviewSessionEntity.class));
+    }
+
     // ── 저장소 연결 승인 유예 ──────────────────────────────────────────────────────────
 
     @Test

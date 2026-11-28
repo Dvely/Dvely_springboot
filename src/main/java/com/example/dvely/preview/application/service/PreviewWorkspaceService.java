@@ -51,6 +51,17 @@ public class PreviewWorkspaceService {
      * 설치한다. 저장소가 연결되지 않은 프로젝트면 아무것도 하지 않는다(신규 프로젝트는 CODE 스텝이
      * 빈 워크스페이스에 스캐폴딩하는 것이 정상 경로다).
      */
+    /**
+     * 이 프로젝트에 GitHub 저장소가 연결돼 있는가. 없으면 작업물은 프리뷰 컨테이너 안에만 있으므로, 다음 작업은 새 빈
+     * 컨테이너가 아니라 그 컨테이너를 이어 받아야 한다({@code PreviewSessionService#adoptProjectPreview}). 모르는
+     * 프로젝트면 연결된 것으로 본다 — 이어 받지 않는 쪽이 지금까지의 동작이다.
+     */
+    public boolean hasSourceRepository(Long userId, Long projectId) {
+        return projectRepository.findByIdAndOwnerUserId(projectId, userId)
+                .map(project -> project.getSourceRepository() != null && !project.getSourceRepository().isBlank())
+                .orElse(true);
+    }
+
     public void prepareProject(String containerId, Long userId, Long projectId) {
         Project project = projectRepository.findByIdAndOwnerUserId(projectId, userId)
                 .orElseThrow(() -> new RuntimeException("프로젝트를 찾을 수 없거나 접근 권한이 없습니다: projectId=" + projectId));
