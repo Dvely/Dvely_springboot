@@ -46,6 +46,26 @@ class ClaudeStreamReaderTest {
     }
 
     @Test
+    void 끝_줄의_사용량을_읽는다() {
+        // 2.1.316 실측 줄(#600 PR-3, 후속 요청을 새로 돌린 실행)의 숫자. 필드 순서는 정해져 있지 않다
+        reader.accept("{\"total_cost_usd\":0.061082,\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,"
+                + "\"duration_ms\":16979,\"num_turns\":6,\"result\":\"반영했습니다.\",\"session_id\":\"s-1\","
+                + "\"usage\":{\"input_tokens\":12,\"cache_creation_input_tokens\":4116,\"cache_read_input_tokens\":14470,"
+                + "\"output_tokens\":1878,\"cache_creation\":{\"ephemeral_1h_input_tokens\":0,\"ephemeral_5m_input_tokens\":4116}}}");
+
+        assertThat(reader.usage()).isEqualTo(new RunUsage(12, 4116, 14470, 1878, 0.061082, 6));
+        assertThat(reader.usage().summary())
+                .isEqualTo("input=12 cacheWrite=4116 cacheRead=14470 output=1878 costUsd=0.0611 turns=6");
+    }
+
+    @Test
+    void 사용량이_없는_끝_줄이면_비워_둔다() {
+        reader.accept("{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"result\":\"\"}");
+
+        assertThat(reader.usage()).isNull();
+    }
+
+    @Test
     void 맺음말은_요약으로_보이니_진행_줄로_다시_넘기지_않는다() {
         reader.accept(assistant("{\"type\":\"text\",\"text\":\"스타일을 보겠습니다.\"}"));
         reader.accept(tool("Read", "{\"file_path\":\"/workspace/app/styles.css\"}"));
