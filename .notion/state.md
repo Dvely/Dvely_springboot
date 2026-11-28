@@ -2090,6 +2090,25 @@ npm 의 `@qeploy/cli` 는 0.1.4 라 `share`(§4.60~§4.62)가 없다. client·mc
 - 실측: 전용 시뮬레이터의 3행 SwiftUI `List`(임시 앱, 실측 뒤 지움) → 「고르기」·「팀」 모두 `peers 3/3`. Android 는 픽스처(디스크 여유로 에뮬레이터 못 띄움)
 - 테스트: CLI 425(새 5 — Android 목록 카드·같은 `resource-id`·플랫폼 id 제외, iOS `Cell`·이름 없는 행, 규칙 없으면 세지 않음)
 
+## 4.86 세션 이어 가기 실측·결정 + 실행마다 사용량 로그 (Issue #600 PR-3, 2026-11-28)
+
+같은 대화의 후속 요청을 Claude Code 세션 이어 가기로 돌리면 얼마나 줄어드는지 사용자 키로 실측했다. **결정: 지금은 넣지 않는다.** 캐시가 살아 있는 동안(5분)의 후속 요청만 절반으로 줄고, 넘으면 비용이 같다. 조건을 건 구현은 #715(대회 뒤). 마이그레이션·API 변경 없음.
+
+- 실행마다 사용량을 INFO 로그 한 줄로 남긴다(`Claude Code 사용량 | workspace=… input=… cacheWrite=… cacheRead=… output=… costUsd=… turns=…`). Claude 는 `result` 줄의 `usage`·`total_cost_usd`·`num_turns`, Codex 는 `turn.completed` 의 `usage`(비용·차례 없음). 숫자만 — 글·키는 싣지 않는다(`RunUsage`)
+- 측정 하네스 `ClaudeSessionResumeMeasurementTest`(`-Ddocker.it=true` + `QEPLOY_MEASURE_RESUME=true`, 실제 모델·사용자 키). 키는 `QEPLOY_IT_ANTHROPIC_API_KEY` 또는 로컬 DB 에 등록된 키를 앱과 같은 복호화로 메모리에서만. 지시는 운영 틀(`CodingAgentWorkspaceBridge.prompt`, 패키지 공개로 바꿈), argv 는 운영 기본값에서 세션 관련만 바꾼다
+- 실측(2.1.316, claude-opus-5-5): 빈 프로젝트에 할 일 앱(7차례, $0.1317, 41초) → 같은 작업 공간·세션을 셋으로 복사해 같은 후속 요청
+
+| 후속 요청 | 입력 | 캐시 쓰기 | 캐시 읽기 | 출력 | 차례 | 비용 | 시간 |
+|---|---|---|---|---|---|---|---|
+| 새로(지금, `--no-session-persistence`) | 12 | 4,116 | 14,470 | 1,878 | 6 | $0.0611 | 17.0초 |
+| 이어서, 바로(`--resume`) | 6 | 1,576 | 15,184 | 989 | 3 | $0.0307 | 10.1초 |
+| 이어서, 6분 뒤 | 6 | 8,768 | 8,001 | 977 | 3 | $0.0650 | 9.7초 |
+
+- 읽는 법: 새로 돌리면 에이전트가 파일을 다시 찾아 읽는다(`ls`·`cat` 두 차례). 이어 가면 바로 고친다. 6분 뒤에는 대화 부분 캐시가 식어 다시 쓰므로(8,768) 비용이 새로와 같다 — 시간·차례만 적다. 세 결과 모두 요청대로 고쳤다
+- 함정: 이어 간 실행의 `total_cost_usd`·`modelUsage` 는 **세션 누계**다(출력 6,047 = 첫 실행 5,058 + 이번 989). 실행 하나의 값은 `usage`, 비용은 차이로 셈했다. 운영은 이어 가지 않으므로 지금 로그의 비용은 실행 하나의 값이다
+- 보관할 것: 세션 상태 160KB(세션 JSONL 76KB, 에이전트가 쓴 파일 내용 포함). 키·키 조각은 없었다(`sk-ant-`·`ANTHROPIC_API_KEY`·`customApiKeyResponses` 없음)
+- 관찰: `acceptEdits` 라 셸로 파일 쓰기(`cat > … <<EOF`, `python3 -`)와 `node --check` 가 막혀 에이전트가 한두 차례를 버리고, 맺음말에 "확인용 실행을 허용받을 수 없었다" 고 쓴다. 이어 가기와 무관 — 따로 볼 일
+
 ## 4.85 코딩 에이전트 진행 실시간 표시 — Codex (Issue #600 PR-2, 2026-11-28)
 
 §4.83 을 Codex 로 넓혔다. Codex 로 돌려도 타임라인에 한 일이 실행 중에 쌓인다. 마이그레이션·새 엔드포인트·FE 변경 없음(새 type `CODING_DELETE` 하나 — 타임라인은 `CODING_` 로 묶는다).
