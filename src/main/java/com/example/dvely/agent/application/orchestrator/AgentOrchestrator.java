@@ -448,6 +448,36 @@ public class AgentOrchestrator {
         return true;
     }
 
+    /**
+     * 같은 프로젝트의 다음 작업이 프리뷰를 이어 받아(저장소 없는 프로젝트) 이 작업이 묻던 저장소 연결이 갈 곳을 잃었을 때.
+     *
+     * <p>프리뷰는 사라진 것이 아니다 — 이 작업물 위에 다음 작업이 고치고 있고, 저장소 연결은 그 작업이 끝날 때 모두를
+     * 담아 다시 묻는다. 그래서 "결정이 없어 정리되었다" 가 아니라 그대로 말하고 작업을 마친다.
+     * {@link #abandonApprovalTaskWithLostPreview} 와 같은 잠금 규율이다.</p>
+     *
+     * @return 마쳤으면 true. 저장소 연결을 묻던 작업이 아니면 false — 부르는 쪽이 원래 정리로 넘어간다
+     */
+    @Transactional
+    public boolean finishApprovalTaskHandedOver(String taskId) {
+        AgentTask task = taskStore.lockTask(taskId);
+        if (task.status() != TaskStatus.WAITING_RESULT_APPROVAL || !isAwaitingRepositoryBinding(task)) {
+            return false;
+        }
+        if (!finishTaskWithoutRepositoryBinding(
+                taskId, "다음 요청이 프리뷰를 이어 받아 저장소 연결은 그 작업에서 다시 묻습니다.")) {
+            return false;
+        }
+        log.info("[AgentOrchestrator] 다음 작업이 프리뷰를 이어 받아 저장소 연결 대기를 마쳤습니다. taskId={}", taskId);
+        agentMessageService.appendAssistant(
+                task.conversationId(),
+                "다음 요청이 이 프리뷰를 이어 받았습니다. 지금까지의 작업물은 그대로이고, "
+                        + "저장소 연결은 그 작업이 끝날 때 다시 묻습니다.",
+                ChatMessageKind.TASK_CLOSED,
+                taskId
+        );
+        return true;
+    }
+
     private String describeHold(Duration hold) {
         if (hold == null || hold.isZero() || hold.isNegative()) {
             return "한동안";

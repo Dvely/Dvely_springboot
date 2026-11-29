@@ -81,6 +81,7 @@ public class CodeAgentService {
     private final PreviewPinService       previewPinService;
     private final PreviewPinSourceFinder  previewPinSourceFinder;
     private final CodingAgentActivityLog  codingAgentActivityLog;
+    private final PreviewSnapshotService  previewSnapshotService;
 
     private static final String SYSTEM_PROMPT = """
             You are an expert full-stack developer working inside a Docker container (node:20-alpine).
@@ -196,6 +197,10 @@ public class CodeAgentService {
         log.info("[CodeAgent] 실행 시작 | userId={} provider={} projectId={} instruction={}",
                 userId, provider, projectId, AgentLogText.instruction(instruction));
 
+        // 저장소 없는 프로젝트는 앞 작업이 만든 앱이 프리뷰 컨테이너 안에만 있다. 새 빈 컨테이너가 아니라 그것을 이어 받는다
+        if (projectId != null && !previewWorkspaceService.hasSourceRepository(userId, projectId)) {
+            previewSessionService.adoptProjectPreview(taskId);
+        }
         PreviewSessionInfo previewSession = previewSessionService.acquire(taskId);
         String containerId = previewSession.containerId();
 
@@ -215,6 +220,8 @@ public class CodeAgentService {
         instruction = withPreviewPins(instruction, taskId, containerId);
         // 맺음말은 사람에게 그대로 보인다. 계획이 한국어 요청을 영어 지시로 옮겨도 한국어로 답하게
         instruction = ReplyLanguage.append(instruction, step.parameters().getOrDefault("userSummary", ""));
+        // 고치기 전 앱 파일을 떠 둔다. 바뀐 화면을 본 사람이 "되돌리기" 를 고를 수 있게(저장소 없는 프로젝트)
+        previewSnapshotService.take(taskId, containerId);
 
         try {
             // GLM shares OpenAI's loop rather than getting its own: OpenRouter returns

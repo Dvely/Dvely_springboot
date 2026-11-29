@@ -50,6 +50,17 @@ public class LostPreviewApprovalSweeper {
         this.previewProperties = previewProperties;
     }
 
+    /** 이 작업의 프로젝트에 다른 작업이 쓰는 살아 있는 프리뷰가 있는가(저장소 없는 프로젝트의 이어 받기) */
+    private boolean handedOver(String taskId) {
+        com.example.dvely.agent.application.dto.AgentTask task = taskStore.get(taskId);
+        if (task == null || task.projectId() == null) {
+            return false;
+        }
+        return previewSessionService.findActiveByProject(task.projectId(), task.ownerUserId())
+                .map(session -> !taskId.equals(session.taskId()))
+                .orElse(false);
+    }
+
     @Scheduled(fixedDelayString = "${qeploy.agent.approval.lost-preview-sweep-interval-ms:300000}")
     public void sweep() {
         List<String> candidates = taskStore.findResultApprovalWaitingTaskIds();
@@ -57,6 +68,10 @@ public class LostPreviewApprovalSweeper {
             try {
                 if (previewSessionService.findByTaskId(taskId).isPresent()) {
                     continue;   // 아직 살아 있다 — 사용자가 결정할 대상이 남아 있다
+                }
+                // 사라진 것이 아니라 같은 프로젝트의 다음 작업이 이어 받았다 — 그대로 말하고 마친다
+                if (handedOver(taskId) && agentOrchestrator.finishApprovalTaskHandedOver(taskId)) {
+                    continue;
                 }
                 agentOrchestrator.abandonApprovalTaskWithLostPreview(
                         taskId, previewProperties.getApprovalHold());

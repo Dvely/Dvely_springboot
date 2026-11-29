@@ -8,6 +8,7 @@ import com.example.dvely.agent.application.orchestrator.AgentOrchestrator;
 import com.example.dvely.agent.application.result.AgentSubmitResult;
 import com.example.dvely.agent.application.service.AgentEventStreamService;
 import com.example.dvely.agent.application.service.AiProviderQueryService;
+import com.example.dvely.agent.application.service.PreviewRevertService;
 import com.example.dvely.agent.application.service.TaskStatusQueryService;
 import com.example.dvely.agent.application.service.TaskStatusQueryService.TaskStatusResult;
 import com.example.dvely.agent.infrastructure.store.TaskStore;
@@ -57,6 +58,7 @@ public class AgentController {
     private final AgentEventStreamService agentEventStreamService;
     private final AiProviderQueryService  aiProviderQueryService;
     private final TaskStatusQueryService  taskStatusQueryService;
+    private final PreviewRevertService    previewRevertService;
 
     @Operation(
             summary = "에이전트 요청 제출",
@@ -284,6 +286,27 @@ public class AgentController {
             throw new IllegalStateException("재시도할 수 없는 Agent task입니다. taskId=" + taskId);
         }
         return ResponseEntity.accepted().build();
+    }
+
+    @Operation(
+            summary = "프리뷰를 이 작업이 고치기 전으로 되돌리기",
+            description = "변경 전후를 비교한 뒤 되돌리기를 고를 때 부릅니다. CODE 가 고치기 직전에 떠 둔 앱 파일(node_modules·.git 제외, "
+                    + "6시간 보관)로 프로젝트의 열린 프리뷰를 되돌리고, 의존성을 다시 맞춘 뒤 프리뷰 서버를 다시 띄웁니다. 끝날 때까지 "
+                    + "기다립니다(수 초~수십 초). 저장소가 없는 프로젝트만 — 저장소가 있으면 결과 승인의 거절이 되돌립니다."
+    )
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "되돌리고 프리뷰를 다시 띄웠다"),
+            @ApiResponse(responseCode = "404", description = "없는 작업·남의 작업"),
+            @ApiResponse(responseCode = "409", description = "되돌릴 수 없다 — 작업이 아직 돈다, 저장소가 연결됐다, 떠 둔 파일이 없거나 기한이 지났다, "
+                    + "그 뒤로 프리뷰가 새로 떴다, 열린 프리뷰가 없다. 메시지가 이유를 말한다")
+    })
+    @PostMapping("/tasks/{taskId}/preview-revert")
+    public ResponseEntity<Void> revertPreview(
+            @AuthenticationPrincipal Long userId,
+            @PathVariable String taskId
+    ) {
+        previewRevertService.revert(taskId, userId);
+        return ResponseEntity.noContent().build();
     }
 
     @Operation(

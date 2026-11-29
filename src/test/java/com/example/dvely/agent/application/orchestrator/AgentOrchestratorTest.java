@@ -1425,6 +1425,33 @@ class AgentOrchestratorTest {
     }
 
     @Test
+    void 다음_작업이_프리뷰를_이어_받으면_저장소_연결_대기는_그대로_말하고_마친다() {
+        // 저장소 없는 프로젝트의 후속 작업이 프리뷰를 이어 받았다(#721). 프리뷰는 사라지지 않았으므로
+        // "결정이 없어 정리되었다" 가 아니라 이어 받았다고 말한다
+        BindingSweepFixture f = bindingSweepFixture(
+                ApprovalType.REPOSITORY_BINDING, TaskStatus.WAITING_RESULT_APPROVAL);
+
+        boolean handled = f.orchestrator().finishApprovalTaskHandedOver("task-1");
+
+        assertThat(handled).isTrue();
+        verify(f.taskStore(), never()).cancel("task-1", 1L);
+        verify(f.taskStore()).resumeAfterResultDecline(eq("task-1"), anyString());
+        ArgumentCaptor<String> message = ArgumentCaptor.forClass(String.class);
+        verify(f.messageService()).appendAssistant(
+                eq(21L), message.capture(), eq(ChatMessageKind.TASK_CLOSED), eq("task-1"));
+        assertThat(message.getValue()).contains("이어 받았습니다").doesNotContain("결정이 없어");
+    }
+
+    @Test
+    void 결과_승인_대기는_이어_받기로_마치지_않는다() {
+        BindingSweepFixture f = bindingSweepFixture(
+                ApprovalType.RESULT, TaskStatus.WAITING_RESULT_APPROVAL);
+
+        assertThat(f.orchestrator().finishApprovalTaskHandedOver("task-1")).isFalse();
+        verify(f.taskStore(), never()).resumeAfterResultDecline(anyString(), anyString());
+    }
+
+    @Test
     void 프리뷰가_회수된_결과_승인_대기는_지금처럼_취소된다() {
         // 회귀 방지. 위 분기가 RESULT 까지 삼키면 반영되지 않은 작업이 성공으로 끝난 것처럼 남는다.
         BindingSweepFixture f = bindingSweepFixture(

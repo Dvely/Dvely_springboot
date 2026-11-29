@@ -100,7 +100,8 @@ class AgentEventStreamConcurrencyContractTest {
                         mock(PreviewSessionService.class),
                         streamService,
                         mock(AiProviderQueryService.class),
-                        mock(TaskStatusQueryService.class)))
+                        mock(TaskStatusQueryService.class),
+                        mock(com.example.dvely.agent.application.service.PreviewRevertService.class)))
                 .setControllerAdvice(new ApiResponseAdvice())
                 .setCustomArgumentResolvers(new HandlerMethodArgumentResolver() {
                     @Override
