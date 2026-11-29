@@ -807,6 +807,15 @@ PUT /api/v1/ai-credentials/ANTHROPIC
 
 키에 공백·제어문자가 있으면 400 이다. 컨테이너 환경변수로 그대로 주입되는 값이라, 개행이 섞여 붙여넣어진 키를 조용히 받지 않는다.
 
+**코딩 에이전트 기본 스킬(#725)** — `com.example.dvely.agentskill.presentation` (2). 등록한 키로 도는 `CLAUDE_CODE` · `CODEX` 에 기본으로 붙는 스킬과 그 스위치다. 기본은 켜짐이고, 끄면 다음 실행부터 아무것도 붙지 않는다. 응답은 다른 API 와 같은 envelope 다(`data` 안, `ai-providers` 와 같은 방식). 자세한 계약은 `api.md` §9.7.
+
+| 메서드 | 경로 | 용도 |
+|---|---|---|
+| GET | `/api/v1/agent/skills` | `data: {enabled, appliesTo, skills[{name, summary, source, sourceUrl, license}]}`. 한 번도 바꾸지 않았으면 `enabled: true` |
+| PUT | `/api/v1/agent/skills` | `{"enabled": false}` → `data` 에 같은 모양으로 바뀐 값. `enabled` 가 없으면 400. PAT 로는 못 바꾼다(403) |
+
+`skills` 는 꺼져 있어도 같은 목록이 온다(켜면 무엇이 붙는지 보여 주는 용도). `sourceUrl` 은 Qeploy 가 쓴 스킬이면 `null` 이다.
+
 ---
 
 ## 5. 핵심 플로우 예시

@@ -7,7 +7,7 @@
 - 기준일: 2026-10-20
 - 기준 커밋: `02a2240` (PR #475 플래너 instruction 언어 반영, develop). 직전 기준은 `113abf0`(2026-08-15, PR #104 프리뷰 게이트웨이 인가 반영)
 - 기준 코드: `src/main/java/com/example/dvely/**/presentation/*Controller.java`
-- 현재 공개 엔드포인트: 124개(2026-11-12 — DeviceShare +3 `POST·GET /device-shares`·`DELETE /device-shares/{shareId}` #652, §20. WebSocket 두 개(기기 터널·뷰어 소켓)는 컨트롤러 매핑이 아니라 세지 않는다). 그 전 121개(2026-11-09 재집계 — User +2 `GET /users/me/withdrawal`·`DELETE /users/me` #613, Approval +1 `GET /approvals/{approvalId}/result-scope` #532는 추가 때 이 줄에 반영되지 않았던 것). 그 전 118개는 2026-10-23 CloudConnection +1(`PUT /cloud-connections/{id}/credentials` #491). 그 전 117개는 직전 기준(`113abf0` 시점) 94개에서 +23 — Agent +2(`GET /agent/ai-providers` §9.6, `GET /agent/conversations/{conversationId}/active-task` §9), AiCredential +3(§16), ApiToken +3(§18), Template +2(§17), CloudConnection +1(`GET /cloud-connections/requirements`), DomainBinding +1(`GET /domains/hosting-targets`), DomainTls +1(`GET /tls/allow`), PreviewGateway +1(SSE 프록시), PreviewRuntimeConfig +2(`GET/PUT /projects/{projectId}/preview/runtime`), Provisioning +7(§19). 2026-09-28 이후로는 수가 바뀌지 않았다
+- 현재 공개 엔드포인트: 136개(2026-11-30 재집계 — AgentSkill +2 `GET·PUT /agent/skills` #725, §9.7. 나머지 +10 은 11-12 이후 추가됐는데 이 줄에 반영되지 않았던 것이고, 아래 모듈별 수는 11-12 기준이다. 클래스 레벨 `@RequestMapping` 은 AgentSkill 이 더해져 8개). 그 전 124개(2026-11-12 — DeviceShare +3 `POST·GET /device-shares`·`DELETE /device-shares/{shareId}` #652, §20. WebSocket 두 개(기기 터널·뷰어 소켓)는 컨트롤러 매핑이 아니라 세지 않는다). 그 전 121개(2026-11-09 재집계 — User +2 `GET /users/me/withdrawal`·`DELETE /users/me` #613, Approval +1 `GET /approvals/{approvalId}/result-scope` #532는 추가 때 이 줄에 반영되지 않았던 것). 그 전 118개는 2026-10-23 CloudConnection +1(`PUT /cloud-connections/{id}/credentials` #491). 그 전 117개는 직전 기준(`113abf0` 시점) 94개에서 +23 — Agent +2(`GET /agent/ai-providers` §9.6, `GET /agent/conversations/{conversationId}/active-task` §9), AiCredential +3(§16), ApiToken +3(§18), Template +2(§17), CloudConnection +1(`GET /cloud-connections/requirements`), DomainBinding +1(`GET /domains/hosting-targets`), DomainTls +1(`GET /tls/allow`), PreviewGateway +1(SSE 프록시), PreviewRuntimeConfig +2(`GET/PUT /projects/{projectId}/preview/runtime`), Provisioning +7(§19). 2026-09-28 이후로는 수가 바뀌지 않았다
   - 모듈별: Agent 10 · AiCredential 3 · ApiToken 3 · Approval 5 · AuditLog 1 · Auth 7 · Change 3 · Chat 9 · CloudConnection 9 · Deployment 10 · DomainBinding 8 · DomainTls 1 · Environment 5 · PreviewGateway 2 · PreviewRuntimeConfig 2 · PreviewSession 4 · ProjectPreview 2 · Project 24 · Provisioning(DB) 3 · Provisioning(Server) 4 · Template 2 · User 3(`UserController` 1 + `UserWithdrawalController` 2) · Webhook 1
   - 재집계 명령: `grep -rE "@GetMapping|@PostMapping|@PutMapping|@PatchMapping|@DeleteMapping|@RequestMapping\(" src/main/java --include="*Controller.java"` 후 클래스 레벨 `@RequestMapping` 7개(Agent/Auth/PreviewSession/Project/User/UserWithdrawal/Webhook) 제외
 - 이 문서는 현재 코드에 존재하는 API와 PRD 달성을 위해 앞으로 필요한 API를 구분한다.
@@ -725,6 +725,8 @@ Base path: `/api/v1/agent`
 |---|---|---|
 | POST | `/decision` | 자연어를 분류하고 비동기 Agent task 시작 |
 | GET | `/ai-providers` | 지정 가능한 AI 제공자·모델 목록(§9.6) |
+| GET | `/skills` | 코딩 에이전트 기본 스킬 설정 조회(§9.7) |
+| PUT | `/skills` | 코딩 에이전트 기본 스킬 켜기/끄기 `{"enabled": false}`(§9.7) |
 | GET | `/tasks/{taskId}` | task 상태 폴링 |
 | GET | `/conversations/{conversationId}/active-task` | 대화의 진행/대기 중(비-terminal) 태스크 `{taskId, status}`. 없으면 `204`. 새로고침 후 되묻기 폼·진행 상태 복구용 |
 | POST | `/tasks/{taskId}/input` | `WAITING_INPUT` task에 값 제출. `204`, 대기 상태가 아니면 `409`, 없거나 대기 만료면 `404` |
@@ -894,6 +896,27 @@ main에 merge되어도 라이브 사이트는 자동으로 바뀌지 않는다 �
 - 벤더 키 하나를 등록하면 그 벤더와 **대응 코딩 에이전트가 함께** 나온다(`ANTHROPIC`→`CLAUDE_CODE`, `OPENAI`→`CODEX`). 키는 벤더 단위로 한 번만 등록하면 되기 때문이다. `GLM`은 코딩 에이전트 모드가 없어 벤더만 나온다.
 - 코딩 에이전트는 `models: []`·`defaultModel: null`이다 — 코드 생성 단계의 모델을 벤더 CLI가 정하므로 고를 것이 없다. 빈 목록이 정직한 답이고, 플레이스홀더를 넣으면 아무것도 바꾸지 않는 선택지를 그리게 된다.
 - **API 키는 어떤 필드로도 나가지 않는다.** 모델 카탈로그는 배포 설정(`qeploy.ai.*`)에서 오고 비밀이 아니다.
+
+### 9.7 코딩 에이전트 기본 스킬 (Issue #725)
+
+`GET /api/v1/agent/skills` · `PUT /api/v1/agent/skills` — 사용자 키로 도는 코딩 에이전트(`CLAUDE_CODE`·`CODEX`)에 기본으로 붙이는 스킬과 그 스위치. 응답은 다른 API 와 같이 **공통 envelope** 의 `data` 에 담긴다(`GET /agent/ai-providers` 와 같은 방식).
+
+```json
+{"status": 200, "code": "SUCCESS", "message": "...",
+ "data": {
+  "enabled": true,
+  "appliesTo": ["CLAUDE_CODE", "CODEX"],
+  "skills": [
+   {"name": "frontend-design", "summary": "주제에 맞는 색·글꼴·배치를 먼저 정하고, 흔한 AI 티 나는 디자인을 피하게 합니다", "source": "anthropics/skills", "sourceUrl": "https://github.com/anthropics/skills/tree/41bbe19d1a1a7eaab5e7bb9050a417e5c6cffc8f/skills/frontend-design", "license": "Apache-2.0"},
+   {"name": "qeploy-web-quality", "summary": "한국어 줄바꿈, 카드 단추 줄맞춤, 360~1440px 화면, 실제로 동작하는 단추를 끝내기 전에 점검하게 합니다", "source": "Qeploy", "sourceUrl": null, "license": "Qeploy"}
+  ]}}
+```
+
+- **기본은 켜짐이다.** 한 번도 바꾸지 않은 사용자는 행이 없고 `enabled: true` 다(`coding_agent_preferences`, V79). `GET` 은 행을 만들지 않는다.
+- `PUT` 본문은 `{"enabled": false}` 한 칸이다. `enabled` 가 없거나 `null`·불리언이 아니거나 본문이 없으면 `400` 이고 아무것도 바뀌지 않는다. 응답은 `GET` 과 같은 모양(`data` 에 바꾼 값)이다. 미인증은 `401`. PAT 로는 `GET` 만 된다 — `PUT` 은 PAT 쓰기 허용 목록(§18.3)에 없어 `403` 이다.
+- `skills` 는 끈 상태에서도 같은 목록을 준다(켜면 무엇이 붙는지 보여 주려고). 스킬 본문은 싣지 않는다. `sourceUrl` 은 Qeploy 가 쓴 스킬이면 `null` 이다(키는 있다).
+- 적용 범위: 다음 코딩 에이전트 실행부터. 이미 도는 작업에는 영향이 없다. API 루프(`ANTHROPIC`·`OPENAI`·`GLM`)에는 붙지 않는다(`appliesTo`).
+- 켜져 있으면 실행 컨테이너에 스킬 파일이 들어가고 프롬프트에 "읽고 따르라" 는 안내가 붙는다(Claude Code 는 파일 경로와 Read 허용까지, Codex 는 스킬 이름만). 끄면 파일·Read 허용·안내가 모두 없다. 어떻게 붙는지는 `docs/byok-coding-agent-design.md` "기본 스킬" 절.
 
 ---
 
