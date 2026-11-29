@@ -117,6 +117,64 @@ public class CodingAgentContainerRunner {
     }
 
     /**
+     * Files to place in the agent's container before anything runs in it (#725 — the default
+     * skills). Not secret: directories land as 0755 and files as 0644, owned by root, so the CLI can
+     * read them and the agent cannot mistake them for its own work.
+     *
+     * <p>Staged on the container's own filesystem, never the bind-mounted workspace — that is the
+     * user's repository, and everything in it is carried back into their project after the run.</p>
+     *
+     * @param parentDir an absolute directory that already exists in the image ({@code /opt},
+     *                  {@code /etc}); the archive API refuses a destination that does not
+     * @param files     path under {@code parentDir} → UTF-8 text. Every directory on the way is
+     *                  created with the tree, so {@code codex/skills/x/SKILL.md} under {@code /etc}
+     *                  also creates {@code /etc/codex} and {@code /etc/codex/skills}
+     */
+    public record StagedTree(String parentDir, Map<String, String> files) {
+
+        /** A plain name, dot-files included ({@code .claude-plugin}), but never {@code .} or {@code ..}. */
+        private static final java.util.regex.Pattern SEGMENT =
+                java.util.regex.Pattern.compile("(?!\\.\\.?$)[A-Za-z0-9._][A-Za-z0-9._-]*");
+
+        public StagedTree {
+            if (parentDir == null || !parentDir.startsWith("/") || parentDir.contains("..")) {
+                throw new IllegalArgumentException("스테이징 위치가 절대 경로가 아닙니다: " + parentDir);
+            }
+            if (files == null || files.isEmpty()) {
+                throw new IllegalArgumentException("스테이징할 파일이 없습니다: " + parentDir);
+            }
+            for (Map.Entry<String, String> file : files.entrySet()) {
+                // A tar entry may name ../../etc/passwd; only plain relative segments get through.
+                for (String segment : file.getKey().split("/", -1)) {
+                    if (!SEGMENT.matcher(segment).matches()) {
+                        throw new IllegalArgumentException("스테이징 경로가 올바르지 않습니다: " + file.getKey());
+                    }
+                }
+                if (file.getValue() == null) {
+                    throw new IllegalArgumentException("스테이징할 내용이 없습니다: " + file.getKey());
+                }
+            }
+            files = java.util.Collections.unmodifiableMap(new java.util.TreeMap<>(files));
+        }
+
+        /** Every directory the files sit in, parents first, each ending in {@code /}. */
+        java.util.SortedSet<String> directories() {
+            java.util.SortedSet<String> dirs = new java.util.TreeSet<>();
+            for (String path : files.keySet()) {
+                for (int slash = path.indexOf('/'); slash >= 0; slash = path.indexOf('/', slash + 1)) {
+                    dirs.add(path.substring(0, slash + 1));
+                }
+            }
+            return dirs;
+        }
+
+        @Override
+        public String toString() {
+            return "StagedTree[" + parentDir + ", files=" + files.keySet() + "]";
+        }
+    }
+
+    /**
      * @param hostWorkspaceDir absolute host path of the checkout, bind-mounted read-write
      * @param credential       how to hand the CLI its key, or {@code null} for none
      * @param argv             the command to run, already split into arguments (no shell)
@@ -141,6 +199,20 @@ public class CodingAgentContainerRunner {
                                    List<String> argv,
                                    Duration timeout,
                                    Consumer<String> stdoutLines) {
+        return run(hostWorkspaceDir, credential, argv, timeout, stdoutLines, List.of());
+    }
+
+    /**
+     * @param staged files placed in the container after it starts and before the first exec
+     *               (#725); empty stages nothing. A failure here is a provision failure — nothing
+     *               has run yet, so the adapter may retry on a fresh container
+     */
+    public ContainerRunOutcome run(String hostWorkspaceDir,
+                                   Credential credential,
+                                   List<String> argv,
+                                   Duration timeout,
+                                   Consumer<String> stdoutLines,
+                                   List<StagedTree> staged) {
         assertImagePresent();
 
         CodingAgentProperties.Egress egress = properties.getEgress();
@@ -151,7 +223,8 @@ public class CodingAgentContainerRunner {
             proxyId = startEgressProxy(egress, network);
         }
         try {
-            return runInContainer(hostWorkspaceDir, network, credential, argv, timeout, stdoutLines);
+            return runInContainer(hostWorkspaceDir, network, credential, argv, timeout, stdoutLines,
+                    staged == null ? List.of() : staged);
         } finally {
             if (proxyId != null) {
                 removeQuietly(proxyId);
@@ -164,9 +237,13 @@ public class CodingAgentContainerRunner {
                                                Credential credential,
                                                List<String> argv,
                                                Duration timeout,
-                                               Consumer<String> stdoutLines) {
+                                               Consumer<String> stdoutLines,
+                                               List<StagedTree> staged) {
         String containerId = createAndStart(hostWorkspaceDir, network);
         try {
+            for (StagedTree tree : staged) {
+                stageTree(containerId, tree);
+            }
             return switch (credential) {
                 case Credential.LoginCommand login -> {
                     ContainerRunOutcome auth =
@@ -483,15 +560,9 @@ public class CodingAgentContainerRunner {
      * exec is needed.
      */
     private void stageFile(String containerId, String remoteDir, String entry, String content, int mode) {
-        byte[] payload = content.getBytes(StandardCharsets.UTF_8);
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         try (TarArchiveOutputStream tar = new TarArchiveOutputStream(buffer)) {
-            TarArchiveEntry tarEntry = new TarArchiveEntry(entry);
-            tarEntry.setSize(payload.length);
-            tarEntry.setMode(mode);
-            tar.putArchiveEntry(tarEntry);
-            tar.write(payload);
-            tar.closeArchiveEntry();
+            putFile(tar, entry, content, mode);
         } catch (IOException e) {
             throw new CodingAgentProvisionException("컨테이너 파일 스테이징 tar 생성에 실패했습니다.", e);
         }
@@ -499,6 +570,58 @@ public class CodingAgentContainerRunner {
                 .withRemotePath(remoteDir)
                 .withTarInputStream(new ByteArrayInputStream(buffer.toByteArray()))
                 .exec();
+    }
+
+    private static final int STAGED_DIR_MODE = 0755;
+    private static final int STAGED_FILE_MODE = 0644;
+
+    /**
+     * Uploads a whole {@link StagedTree} as one archive. Directories get their own entries, so they
+     * land as 0755 whatever the daemon would otherwise imply. A failure is wrapped as a provision
+     * failure: the CLI has not started, so the adapter's retry on a fresh container is safe.
+     */
+    private void stageTree(String containerId, StagedTree tree) {
+        try {
+            dockerClient.copyArchiveToContainerCmd(containerId)
+                    .withRemotePath(tree.parentDir())
+                    .withTarInputStream(new ByteArrayInputStream(tarOf(tree)))
+                    .exec();
+        } catch (CodingAgentProvisionException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw new CodingAgentProvisionException(
+                    "코딩 에이전트 컨테이너에 파일을 넣지 못했습니다: " + tree.parentDir(), e);
+        }
+    }
+
+    static byte[] tarOf(StagedTree tree) {
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        try (TarArchiveOutputStream tar = new TarArchiveOutputStream(buffer)) {
+            // Paths past 100 bytes need the POSIX header; skill paths stay short, but a long one must not fail the run.
+            tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX);
+            for (String dir : tree.directories()) {
+                TarArchiveEntry entry = new TarArchiveEntry(dir);
+                entry.setMode(STAGED_DIR_MODE);
+                tar.putArchiveEntry(entry);
+                tar.closeArchiveEntry();
+            }
+            for (Map.Entry<String, String> file : tree.files().entrySet()) {
+                putFile(tar, file.getKey(), file.getValue(), STAGED_FILE_MODE);
+            }
+        } catch (IOException e) {
+            throw new CodingAgentProvisionException("컨테이너 파일 스테이징 tar 생성에 실패했습니다.", e);
+        }
+        return buffer.toByteArray();
+    }
+
+    private static void putFile(TarArchiveOutputStream tar, String name, String content, int mode) throws IOException {
+        byte[] payload = content.getBytes(StandardCharsets.UTF_8);
+        TarArchiveEntry tarEntry = new TarArchiveEntry(name);
+        tarEntry.setSize(payload.length);
+        tarEntry.setMode(mode);
+        tar.putArchiveEntry(tarEntry);
+        tar.write(payload);
+        tar.closeArchiveEntry();
     }
 
     private void removeQuietly(String containerId) {
