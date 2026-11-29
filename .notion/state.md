@@ -9,7 +9,7 @@
 - 제품 기준: `.notion/prd.md` (§15.2는 2026-07-18 사용자 확정으로 예외 개정, §2.23 참고)
 - 구현 기준: 현재 Spring Boot 코드, Flyway migration, 테스트
 - 테스트 결과: **이번 갱신(2026-10-20)에서는 전체 테스트를 다시 집계하지 않았다.** 마지막 집계는 PR #114 머지 시점(2026-08-15)의 통합 main 737/737이다(직전 기준 710 대비 +27 — §2.30 게이트웨이 인가(+16)·§2.31 서브리소스 인가·CORS 수정(+5)·§2.32 빌드 base 흡수(+5)·§2.33 CDN beacon 차단(+1) 신설분). Flyway는 V1~V66 연속(`ls src/main/resources/db/migration | sort -V`, 2026-10-20 확인 — V66은 §4.36)
-- 현재 공개 API: 124개(2026-11-12 — 내 기기 프리뷰 공유 +3 #652, §4.60). 그 전 121개(2026-11-09 재집계, 방식은 `api.md` §1과 동일 — 회원 탈퇴 +2 #613, 결과 승인 반영 범위 +1 #532). 직전 기록 94개(PR #104 시점) 이후의 증가분과 모듈별 내역은 `api.md` §1에 있다
+- 현재 공개 API: 136개(2026-11-30 재집계 — 코딩 에이전트 기본 스킬 `GET·PUT /agent/skills` +2 #725, §4.89. 나머지 +10 은 11-12 이후 이 줄에 반영되지 않았던 것). 그 전 124개(2026-11-12 — 내 기기 프리뷰 공유 +3 #652, §4.60). 그 전 121개(2026-11-09 재집계, 방식은 `api.md` §1과 동일 — 회원 탈퇴 +2 #613, 결과 승인 반영 범위 +1 #532). 직전 기록 94개(PR #104 시점) 이후의 증가분과 모듈별 내역은 `api.md` §1에 있다
 - **운영 상태(2026-10-31): 서비스 일시 중단.** 2026-10-30 AWS 지원 종료로 FE 는 GitHub Pages 로 옮겼고(Dvely_FE #194) 백엔드는 어디에서도 서비스되지 않는다. `qeploy.com/api/v1/...` 는 Pages 의 HTML 404(쓰기는 405)라 이 문서의 "한 것" 은 **코드 기준**이며 지금 운영에서 동작하지 않는다. agent-tools 는 `status.json` 의 중단 안내를 오류로 보인다(#604). 경과와 다음 할 일은 `ROADMAP.md` 1절 2026-10-31 항목
 - 단위 작업 백로그와 우선순위 SSOT는 `.notion/ROADMAP.md`이다. 이 문서는 기능별 완료 여부를, ROADMAP.md는 다음에 무엇을 어떤 순서로 할지를 다룬다.
 
@@ -2089,6 +2089,18 @@ npm 의 `@qeploy/cli` 는 0.1.4 라 `share`(§4.60~§4.62)가 없다. client·mc
 - **iOS 이름 없는 행**: 실제 iOS 26 SwiftUI `List` 의 행은 이름 없는 `Group` 이라 행 칸이 없다. 요소 칸에 한해 같은 모양의 형제 행을 찾아 행마다 같은 자리의 같은 종류 요소를 센다(`rowPeers`)
 - 실측: 전용 시뮬레이터의 3행 SwiftUI `List`(임시 앱, 실측 뒤 지움) → 「고르기」·「팀」 모두 `peers 3/3`. Android 는 픽스처(디스크 여유로 에뮬레이터 못 띄움)
 - 테스트: CLI 425(새 5 — Android 목록 카드·같은 `resource-id`·플랫폼 id 제외, iOS `Cell`·이름 없는 행, 규칙 없으면 세지 않음)
+
+## 4.89 코딩 에이전트 기본 스킬 + 끄기 (Issue #725, 2026-11-30)
+
+사용자 키로 도는 코딩 에이전트(Claude Code·Codex CLI)에 공개 스킬 둘을 기본으로 붙인다 — 만든 웹 앱이 더 낫게 보이고 실제로 동작하게. 사용자가 끌 수 있다. 설계·실측 `docs/byok-coding-agent-design.md` "기본 스킬", API `api.md` §9.7.
+
+- 스킬: `frontend-design`(anthropics/skills @ `41bbe19`, Apache-2.0, 고치지 않고 옮김 — `LICENSE.txt` 동봉)·`qeploy-web-quality`(Qeploy 작성). 파일·출처 `src/main/resources/coding-agent/skills/`(`NOTICE.md`). `DefaultSkillCatalog` 가 기동 때 한 번 읽는다
+- 설정: `coding_agent_preferences`(V79, `user_id` PK·FK users ON DELETE CASCADE, `default_skills_enabled` 기본 1). 행이 없으면 켜짐. `GET·PUT /api/v1/agent/skills`(공통 envelope, `ai-providers` 와 같은 방식). 탈퇴 시 CASCADE(`UserWithdrawalStore.CASCADED_TABLES`)
+- 실행: `CodeAgentService` 가 `AgentSkillService.skillsFor(userId)` 로 스킬(끄면 `CodingAgentSkills.NONE`)을 정해 `CodingAgentWorkspaceBridge` → `CodingAgentExecutionService` → `CodingAgentCommand.skills` 로 넘긴다. 어댑터가 CLI 자리에 파일을 넣고(러너 `StagedTree`, 컨테이너 시작 뒤·첫 exec 전, 디렉터리 0755·파일 0644), 브리지 프롬프트에 "UI 를 만들거나 바꾸기 전에 읽고 따르라, 손님에게 확인하라는 곳은 스스로 정하고 맺음말에 한 줄로 밝혀라" 를 붙인다(Claude Code 는 두 `SKILL.md` 절대 경로와 Read 로 읽으라는 말까지, Codex 는 스스로 목록을 만드니 스킬 이름만). 끄면 파일도, Read 허용도, 경로 안내도 없다 — 플래그·프롬프트가 그대로다. API 루프(ANTHROPIC·OPENAI·GLM)는 설정을 읽지도 않는다
+- Claude Code: `/opt/qeploy-skills`(plugin 폴더) + `--allowedTools "Read(//opt/qeploy-skills/**)" --plugin-dir /opt/qeploy-skills`(프롬프트 바로 앞). **실측(2.1.316, 가짜 Messages API)**: `--bare` 에서는 모델에게 Skill 도구도 스킬 목록도 가지 않는다(도구는 Bash·Edit·Read, `--tools` 로도 못 더함). 그래서 경로를 프롬프트로 알리고 그 폴더만 Read 를 허용했다 — 스킬 Read 성공, `node --check` 유지, `/etc/passwd` Read·스킬 Edit 거부. `--plugin-dir` 는 값 하나만 받아 뒤의 프롬프트를 삼키지 않는다. `claude plugin validate` 통과
+- Codex: `/etc/codex/skills/<name>/`. **실측(0.153.2)**: `codex debug prompt-input` 과 가짜 Responses API 로 받은 `codex exec` 요청에 두 스킬이 목록(root `r1` = `/etc/codex/skills`)으로 실린다. 플래그 없음
+- 테스트: 단위(어댑터 argv·스테이징 각 CLI, 러너 tar 항목·권한·순서·실패 재시도, 프롬프트 안내, 카탈로그, 명령 toString), 엔드포인트(실 MySQL — 기본 켜짐·끄면 남음·다시 켜기·400·401·다른 사용자), `CodingAgentSkillsIntegrationTest`(`-Ddocker.it=true`, 키 없이 진짜 CLI: Claude 가 스킬 파일을 읽고 그 밖은 못 읽음, plugin validate·권한, Codex 요청에 스킬 목록)
+- **남은 것**: 진짜 모델 실측(사용자 키) — 모델이 안내대로 스킬을 먼저 읽는지, 결과 화면이 나아지는지는 아직 보지 않았다. 모델이 두 스킬 파일을 읽으면 실행마다 입력이 약 3천 토큰 는다(사용자 키 비용). FE 설정 화면은 Dvely_FE 쪽
 
 ## 4.88 타임라인 생명주기 문구를 사용자 말로 (Issue #719, 2026-11-29)
 

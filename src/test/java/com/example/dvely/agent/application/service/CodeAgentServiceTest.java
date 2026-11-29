@@ -30,6 +30,7 @@ import com.example.dvely.agent.domain.value.AgentType;
 import com.example.dvely.agent.domain.value.AiProvider;
 import com.example.dvely.agent.infrastructure.config.AiProperties;
 import com.example.dvely.agent.infrastructure.codingagent.CodingAgentWorkspaceBridge;
+import com.example.dvely.agentskill.application.AgentSkillService;
 import com.example.dvely.agent.infrastructure.docker.ContainerFileWriteException;
 import com.example.dvely.agent.infrastructure.docker.ContainerFileWriter;
 import com.example.dvely.agent.infrastructure.docker.ContainerGitCredentials;
@@ -97,6 +98,7 @@ class CodeAgentServiceTest {
     @Mock private PreviewPinSourceFinder previewPinSourceFinder;
     @Mock private CodingAgentActivityLog codingAgentActivityLog;
     @Mock private PreviewSnapshotService previewSnapshotService;
+    @Mock private AgentSkillService agentSkillService;
 
     private CodeAgentService service;
 
@@ -132,7 +134,8 @@ class CodeAgentServiceTest {
                 previewPinService,
                 previewPinSourceFinder,
                 codingAgentActivityLog,
-                previewSnapshotService
+                previewSnapshotService,
+                agentSkillService
         );
         when(previewSessionService.acquire(TASK_ID)).thenReturn(previewSession());
         // Lenient because each test drives one provider and leaves the other two routes unused.
@@ -496,7 +499,7 @@ class CodeAgentServiceTest {
         // 닫혀 사용자는 기다리면 된다는 것을 모르고, 재시도 예산만 탄다.
         UserLimitExceededException full = new UserLimitExceededException(
                 ErrorCode.CODING_AGENT_CAPACITY_EXCEEDED, "지금은 서버의 코딩 에이전트가 모두 사용 중이라 실행하지 못했습니다.");
-        when(codingAgentWorkspaceBridge.run(eq(CONTAINER_ID), eq(USER_ID), eq(AiProvider.CLAUDE_CODE), eq("투두 앱을 만들어줘"), any()))
+        when(codingAgentWorkspaceBridge.run(eq(CONTAINER_ID), eq(USER_ID), eq(AiProvider.CLAUDE_CODE), eq("투두 앱을 만들어줘"), any(), any()))
                 .thenThrow(full);
 
         assertThatThrownBy(() -> execute(AiProvider.CLAUDE_CODE)).isSameAs(full);
@@ -515,10 +518,39 @@ class CodeAgentServiceTest {
         when(previewPinService.promptForTask(eq(TASK_ID), any())).thenReturn(java.util.Optional.of(block));
         UserLimitExceededException stop = new UserLimitExceededException(
                 ErrorCode.CODING_AGENT_CAPACITY_EXCEEDED, "멈춤");
-        when(codingAgentWorkspaceBridge.run(eq(CONTAINER_ID), eq(USER_ID), eq(AiProvider.CLAUDE_CODE), eq("투두 앱을 만들어줘\n\n" + block), any()))
+        when(codingAgentWorkspaceBridge.run(eq(CONTAINER_ID), eq(USER_ID), eq(AiProvider.CLAUDE_CODE), eq("투두 앱을 만들어줘\n\n" + block), any(), any()))
                 .thenThrow(stop);
 
         assertThatThrownBy(() -> execute(AiProvider.CLAUDE_CODE)).isSameAs(stop);
+    }
+
+    /** 기본 스킬(#725): 사용자 설정이 정한 스킬이 그대로 코딩 에이전트 실행으로 간다. 지시는 건드리지 않는다. */
+    @Test
+    void theUsersDefaultSkillsGoWithTheCodingAgentRun() {
+        com.example.dvely.agent.application.port.out.CodingAgentSkills skills =
+                new com.example.dvely.agent.application.port.out.CodingAgentSkills(List.of(
+                        new com.example.dvely.agent.application.port.out.CodingAgentSkills.Skill(
+                                "frontend-design", Map.of("SKILL.md", "---\nname: frontend-design\n---\n"))));
+        when(agentSkillService.skillsFor(USER_ID)).thenReturn(skills);
+        UserLimitExceededException stop = new UserLimitExceededException(
+                ErrorCode.CODING_AGENT_CAPACITY_EXCEEDED, "멈춤");
+        when(codingAgentWorkspaceBridge.run(eq(CONTAINER_ID), eq(USER_ID), eq(AiProvider.CODEX), eq("투두 앱을 만들어줘"),
+                any(), org.mockito.ArgumentMatchers.same(skills)))
+                .thenThrow(stop);
+
+        assertThatThrownBy(() -> execute(AiProvider.CODEX)).isSameAs(stop);
+    }
+
+    /** API 루프에는 스킬이 붙지 않으므로 설정을 읽지도 않는다. */
+    @Test
+    void theToolLoopNeverAsksForSkills() {
+        UserLimitExceededException stop = new UserLimitExceededException(
+                ErrorCode.CODING_AGENT_CAPACITY_EXCEEDED, "멈춤");
+        when(claudeToolPort.completeWithTools(anyString(), anyList(), anyList(), any())).thenThrow(stop);
+
+        assertThatThrownBy(() -> execute(AiProvider.ANTHROPIC)).isSameAs(stop);
+
+        verify(agentSkillService, never()).skillsFor(any());
     }
 
     /**
@@ -530,7 +562,7 @@ class CodeAgentServiceTest {
         UserLimitExceededException stop = new UserLimitExceededException(
                 ErrorCode.CODING_AGENT_CAPACITY_EXCEEDED, "멈춤");
         org.mockito.ArgumentCaptor<String> instruction = org.mockito.ArgumentCaptor.forClass(String.class);
-        when(codingAgentWorkspaceBridge.run(eq(CONTAINER_ID), eq(USER_ID), eq(AiProvider.CLAUDE_CODE), instruction.capture(), any()))
+        when(codingAgentWorkspaceBridge.run(eq(CONTAINER_ID), eq(USER_ID), eq(AiProvider.CLAUDE_CODE), instruction.capture(), any(), any()))
                 .thenThrow(stop);
         AgentStep step = new AgentStep(AgentType.CODE, Map.of(
                 "instruction", "Create a new single-page project with a title and a button.",
@@ -549,7 +581,7 @@ class CodeAgentServiceTest {
         // 변경 전후를 비교한 사람이 "되돌리기" 를 고를 수 있게, 에이전트가 고치기 전에 떠 둔다
         UserLimitExceededException stop = new UserLimitExceededException(
                 ErrorCode.CODING_AGENT_CAPACITY_EXCEEDED, "멈춤");
-        when(codingAgentWorkspaceBridge.run(eq(CONTAINER_ID), eq(USER_ID), eq(AiProvider.CLAUDE_CODE), anyString(), any()))
+        when(codingAgentWorkspaceBridge.run(eq(CONTAINER_ID), eq(USER_ID), eq(AiProvider.CLAUDE_CODE), anyString(), any(), any()))
                 .thenThrow(stop);
         AgentStep step = new AgentStep(AgentType.CODE, Map.of("instruction", "저장 버튼을 크게"));
 
@@ -557,7 +589,7 @@ class CodeAgentServiceTest {
 
         org.mockito.InOrder order = org.mockito.Mockito.inOrder(previewSnapshotService, codingAgentWorkspaceBridge);
         order.verify(previewSnapshotService).take(TASK_ID, CONTAINER_ID);
-        order.verify(codingAgentWorkspaceBridge).run(eq(CONTAINER_ID), eq(USER_ID), eq(AiProvider.CLAUDE_CODE), anyString(), any());
+        order.verify(codingAgentWorkspaceBridge).run(eq(CONTAINER_ID), eq(USER_ID), eq(AiProvider.CLAUDE_CODE), anyString(), any(), any());
     }
 
     @Test
@@ -570,7 +602,7 @@ class CodeAgentServiceTest {
         when(projectRepository.findByIdAndOwnerUserId(projectId, USER_ID)).thenReturn(java.util.Optional.of(project));
         UserLimitExceededException stop = new UserLimitExceededException(
                 ErrorCode.CODING_AGENT_CAPACITY_EXCEEDED, "멈춤");
-        when(codingAgentWorkspaceBridge.run(eq(CONTAINER_ID), eq(USER_ID), eq(AiProvider.CLAUDE_CODE), anyString(), any()))
+        when(codingAgentWorkspaceBridge.run(eq(CONTAINER_ID), eq(USER_ID), eq(AiProvider.CLAUDE_CODE), anyString(), any(), any()))
                 .thenThrow(stop);
 
         assertThatThrownBy(() -> service.execute(new AgentStep(AgentType.CODE, Map.of("instruction", "저장 버튼을 크게")),

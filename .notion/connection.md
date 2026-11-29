@@ -1174,6 +1174,22 @@ LLM 호출에 실릴 키가 어디서 오는지. **배포 설정에서 오는 �
 - **코딩 에이전트는 두 경로로 갈린다** — 계획·채팅은 위 chat-completions 경로로, 코드 생성은 `CodeAgentService` → `CodingAgentWorkspaceBridge` → `CodingAgentExecutionService`(벤더 CLI)로 간다. 양쪽이 **같은 벤더 크리덴셜**을 읽으므로 사용자는 키를 한 번만 등록한다.
 - `CodingAgentWorkspaceBridge` 가 CLI 에 넘기는 프롬프트는 결과 요약을 요청과 같은 언어로(알 수 없으면 한국어) 쓰라고 지시한다(#469, PR #470). 그 요약이 태스크 `summary` 와 결과 메시지로 그대로 사용자에게 간다.
 - `GET /agent/ai-providers`(`AiProviderQueryService`)도 같은 크리덴셜을 근거로 목록을 낸다. 배포 설정 키를 보지 않는다.
+- **기본 스킬(#725)** 은 키와 별개로 같은 코드 생성 경로를 탄다. 키가 아니라 사용자 설정(`coding_agent_preferences`)에서 온다.
+
+```text
+CodeAgentService (CLAUDE_CODE·CODEX 갈래에서만)
+→ AgentSkillService.skillsFor(userId)              ← agentskill 패키지. 행 없으면 켜짐, 끄면 CodingAgentSkills.NONE
+   → DefaultSkillCatalog (classpath coding-agent/skills/, 기동 때 한 번 읽음)
+→ CodingAgentWorkspaceBridge.run(…, skills)        ← "읽고 따르라" 안내(스킬이 있을 때만). Claude 는 SKILL.md 경로까지, Codex 는 이름만
+→ CodingAgentExecutionService.run(…, skills)       ← CodingAgentCommand.skills 에 싣는다
+→ ClaudeCodeCliAdapter / CodexCliAdapter           ← CodingAgentSkillLayout: 넣을 자리·플래그
+   · Claude: /opt/qeploy-skills (plugin) + --allowedTools Read(//opt/qeploy-skills/**) --plugin-dir /opt/qeploy-skills
+   · Codex : /etc/codex/skills (플래그 없음)
+→ CodingAgentContainerRunner.run(…, staged)        ← 컨테이너 시작 뒤·첫 exec 전 archive API 로 넣는다(워크스페이스 밖)
+```
+
+- 의존 방향: `agent.application.service`(CodeAgentService) → `agentskill.application`. `agentskill` → `agent`(포트 타입 `CodingAgentSkills`·`AiProvider`). `agentskill` 은 `aiaccount` 를 모른다.
+- `GET·PUT /api/v1/agent/skills`(`AgentSkillController`) 가 같은 서비스로 스위치를 읽고 쓴다(api.md §9.7).
 
 ## 20. 내 기기 프리뷰 공유 연결 (Issue #652 · #656)
 

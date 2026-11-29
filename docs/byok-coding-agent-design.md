@@ -193,6 +193,33 @@ DoD: 각 PR `./gradlew test` 통과 + FE 정본 repo(`/Users/otter/Dvely_FE_test
 | 고친 뒤 1 | 0 | 6 | $0.0795 | 22.7초 | 2,685 |
 | 고친 뒤 2 | 0 | 6 | $0.0725 | 23.1초 | 2,810 |
 
+## 기본 스킬 (#725, 2026-11-30)
+
+만든 웹 앱이 더 낫게 보이고 실제로 동작하도록, 두 CLI 에 공개 스킬 둘을 기본으로 붙인다. 사용자가 끌 수 있다(`PUT /api/v1/agent/skills {"enabled": false}`, `api.md` §9.7). 끄면 아무것도 넣지 않고 플래그·프롬프트도 그대로다.
+
+| 스킬 | 출처 | 라이선스 |
+|---|---|---|
+| `frontend-design` | anthropics/skills `skills/frontend-design` @ `41bbe19d1a1a7eaab5e7bb9050a417e5c6cffc8f`, 고치지 않음 | Apache-2.0 (`LICENSE.txt` 를 옆에 함께 넣는다) |
+| `qeploy-web-quality` | Qeploy 작성 — 한국어 줄바꿈, 카드 단추 줄맞춤, 360~1440px, 동작하는 단추, 끝내기 전 점검 | Qeploy |
+
+파일은 `src/main/resources/coding-agent/skills/`(출처 `NOTICE.md`). 둘 다 **워크스페이스 밖**(컨테이너 자체 파일시스템)에 넣는다 — 워크스페이스는 사용자 저장소이고, 저장소의 스킬 폴더를 읽지 않게 한 것이 #596 이다. 넣는 일은 러너가 한다(`StagedTree`: 컨테이너 시작 뒤·첫 exec 전 archive API, 디렉터리 0755·파일 0644, 실패는 재시도 가능한 준비 실패). 자리·플래그는 `CodingAgentSkillLayout` 한 곳에 있다.
+
+**Claude Code(2.1.316)** — `/opt/qeploy-skills` 에 plugin 폴더(`.claude-plugin/plugin.json` + `skills/<name>/`)를 넣고 `--plugin-dir` 로 싣는다. `--bare` 도 이 플래그는 받는다.
+
+- 실측(키 없이, 컨테이너 안에 가짜 Messages API 를 띄우고 CLI 가 보낸 요청을 그대로 읽었다): init 이벤트에는 `qeploy-skills:frontend-design`·`qeploy-skills:qeploy-web-quality` 가 보이지만, **모델에게 가는 요청에는 스킬이 없다.** `--bare` 의 도구는 Bash·Edit·Read 셋뿐이라 Skill 도구가 없고(`--tools default`·`--tools …,Skill` 로도 셋 그대로), `system`·`messages` 어디에도 스킬 목록이 없다. `--bare` 를 빼면 Skill 도구가 생기지만 #596 의 격리를 버리게 된다
+- 그래서 Claude Code 일 때는 브리지 프롬프트가 각 `SKILL.md` 의 절대 경로를 알리고 "UI 를 만들거나 바꾸기 전에 Read 로 끝까지 읽고 따르라" 고 하며, 그 폴더만 읽게 허용한다: `--allowedTools "Read(//opt/qeploy-skills/**)"`. 이 허용이 없으면 워크스페이스 밖 Read 는 `--permission-prompts none` 에서 거절된다. 실측(운영 argv 그대로): 스킬 Read 성공, `node --check` 는 그대로 허용(두 번째 `--allowedTools` 가 앞의 것에 더해진다), `/etc/passwd` Read·스킬 파일 Edit 는 거절. `Read(/opt/…)`(슬래시 하나)는 설정 파일 기준 상대 경로로 읽혀 거절됐다
+- 순서: `… --max-budget-usd 3 --allowedTools "Read(//opt/qeploy-skills/**)" --plugin-dir /opt/qeploy-skills <프롬프트>`. `--allowedTools` 는 목록을 받으므로 다른 플래그가 끊어야 하고, `--plugin-dir` 는 값 하나만 받는다(바로 뒤 프롬프트가 프롬프트로 간다 — 프롬프트를 빼면 "Input must be provided" 로 실패해 구분된다)
+- `claude plugin validate /opt/qeploy-skills` 통과(배포 카탈로그용 README·icon 경고는 우리와 무관)
+- `--plugin-dir` 를 남긴 이유: 비용이 없고, 스킬이 `/qeploy-skills:frontend-design` 으로 풀리며 실행 로그(init)에 보인다. 뒤 판에서 `--bare` 가 Skill 도구를 주게 되면 그대로 붙는다
+
+**Codex(0.153.2)** — `/etc/codex/skills/<name>/`(이미지에 `/etc/codex` 가 없어 `/etc` 아래로 만든다). 플래그 없음. 실측: `codex debug prompt-input` 과, 가짜 Responses API 로 받은 실제 `codex exec` 요청 모두에 두 스킬이 목록으로 실린다(skill root `r1` = `/etc/codex/skills`, 각 항목에 이름·설명·파일). 그래서 프롬프트 안내에는 스킬 이름만 적는다(경로·Read 허용 없음).
+
+**프롬프트 안내**: `frontend-design` 은 손님에게 확인하라고 하지만 이 실행은 한 번에 끝나고 아무도 답하지 못한다. 그래서 "확인하라는 곳은 스스로 정하고, 맺음말에 한 문장으로 밝혀라" 를 붙였다. 끄면 파일도, Read 허용도, 경로 안내도 없다.
+
+**확인 방법**: 키 없이 모델 자리에 가짜 API 를 붙이고 CLI 가 실제로 보낸 요청을 읽었다 — Claude Code 는 `--settings '{"env":{"ANTHROPIC_BASE_URL":…}}'` 로 가짜 Messages API(스트리밍, 정해 둔 Read 호출을 돌려주고 다음 요청의 `tool_result` 로 허용·거절을 본다), Codex 는 `-c model_provider=…` 로 가짜 Responses API. 같은 방법이 `CodingAgentSkillsIntegrationTest` 에 들어 있어 CLI 판을 올릴 때 다시 돌릴 수 있다.
+
+**검증**: `CodingAgentSkillsIntegrationTest`(`-Ddocker.it=true`, 키 없음) — 진짜 어댑터·러너·CLI 로 Claude 가 두 스킬 파일을 읽고 `/etc/passwd` 는 못 읽음, plugin validate·파일 권한(755/644 root), Codex 요청의 스킬 목록, 끄면 목록 없음. Read 허용을 빼면 이 테스트가 깨지는 것을 확인했다. **진짜 모델로는 아직 돌리지 않았다** — 모델이 안내대로 먼저 읽는지, 결과가 나아지는지는 사용자 키 실측이 필요하다. 두 파일을 다 읽으면 입력이 약 3천 토큰 는다.
+
 ## 향후 (현재 범위 밖)
 
 - **변형 B — 클라이언트측 실행:** 사용자 키를 브라우저에만 보관하고 확장(MV3)이 공식 API를 호출한 뒤 결과를 WebSocket으로 컨테이너에 토스. 키를 서버에 두지 않는 게 유일한 이점, 복잡도↑. 키 서버저장을 꺼리는 사용자 요구가 생기면 별도 단위로 검토.

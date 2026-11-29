@@ -52,13 +52,13 @@ class ClaudeCodeCliAdapterTest {
 
     @Test
     void runsTheOfficialCliInNonInteractivePrintMode() {
-        when(runner.run(any(), any(), anyList(), any(), any()))
+        when(runner.run(any(), any(), anyList(), any(), any(), anyList()))
                 .thenReturn(new ContainerRunOutcome(0, "done", "", false));
 
         adapter.run(command());
 
         ArgumentCaptor<List<String>> argv = ArgumentCaptor.captor();
-        verify(runner).run(eq("/host/checkout"), any(), argv.capture(), eq(Duration.ofMinutes(3)), any());
+        verify(runner).run(eq("/host/checkout"), any(), argv.capture(), eq(Duration.ofMinutes(3)), any(), anyList());
         assertThat(argv.getValue()).containsExactly(
                 "claude", "--bare", "-p",
                 "--permission-mode", "acceptEdits",
@@ -79,13 +79,13 @@ class ClaudeCodeCliAdapterTest {
         // .claude/settings.json hooks and .mcp.json servers; --bare alone still applies the project
         // settings' env block, which --setting-sources user stops; without a permission mode it
         // denies every edit. The real-CLI proof is ClaudeCodeCliAdapterIntegrationTest.
-        when(runner.run(any(), any(), anyList(), any(), any()))
+        when(runner.run(any(), any(), anyList(), any(), any(), anyList()))
                 .thenReturn(new ContainerRunOutcome(0, "done", "", false));
 
         adapter.run(command());
 
         ArgumentCaptor<List<String>> argv = ArgumentCaptor.captor();
-        verify(runner).run(any(), any(), argv.capture(), any(), any());
+        verify(runner).run(any(), any(), argv.capture(), any(), any(), anyList());
         assertThat(argv.getValue()).contains("--bare");
         assertThat(argv.getValue()).containsSequence("--setting-sources", "user");
         assertThat(argv.getValue()).containsSequence("--permission-mode", "acceptEdits");
@@ -97,14 +97,14 @@ class ClaudeCodeCliAdapterTest {
         // Claude Code does read ANTHROPIC_API_KEY — verified against 2.1.260, where `claude -p`
         // with it set reaches the API and returns a real account-level answer. So unlike Codex,
         // this adapter needs no login step.
-        when(runner.run(any(), any(), anyList(), any(), any()))
+        when(runner.run(any(), any(), anyList(), any(), any(), anyList()))
                 .thenReturn(new ContainerRunOutcome(0, "done", "", false));
 
         adapter.run(command());
 
         ArgumentCaptor<List<String>> argv = ArgumentCaptor.captor();
         ArgumentCaptor<CodingAgentContainerRunner.Credential> cred = ArgumentCaptor.captor();
-        verify(runner).run(any(), cred.capture(), argv.capture(), any(), any());
+        verify(runner).run(any(), cred.capture(), argv.capture(), any(), any(), anyList());
 
         assertThat(cred.getValue())
                 .isEqualTo(new CodingAgentContainerRunner.Credential.EnvVar("ANTHROPIC_API_KEY", API_KEY));
@@ -114,7 +114,7 @@ class ClaudeCodeCliAdapterTest {
 
     @Test
     void promptIsPassedAsASingleArgumentSoThereIsNoShellToInjectInto() {
-        when(runner.run(any(), any(), anyList(), any(), any()))
+        when(runner.run(any(), any(), anyList(), any(), any(), anyList()))
                 .thenReturn(new ContainerRunOutcome(0, "ok", "", false));
 
         CodingAgentCommand hostile = new CodingAgentCommand(
@@ -122,7 +122,7 @@ class ClaudeCodeCliAdapterTest {
         adapter.run(hostile);
 
         ArgumentCaptor<List<String>> argv = ArgumentCaptor.captor();
-        verify(runner).run(any(), any(), argv.capture(), any(), any());
+        verify(runner).run(any(), any(), argv.capture(), any(), any(), anyList());
         // The metacharacters survive intact as one argv element — proof they were never parsed
         // by a shell rather than proof they were escaped correctly.
         assertThat(argv.getValue()).last().isEqualTo("; rm -rf / #");
@@ -142,7 +142,7 @@ class ClaudeCodeCliAdapterTest {
                 "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"content\":\".btn-primary { }\"}]}}",
                 "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Edit\",\"input\":{\"file_path\":\"/workspace/app/styles.css\",\"old_string\":\"a\",\"new_string\":\"b\"}}]}}",
                 "{\"duration_ms\":278,\"is_error\":false,\"subtype\":\"success\",\"result\":\"저장 버튼만 키웠습니다.\",\"type\":\"result\"}");
-        when(runner.run(any(), any(), anyList(), any(), any())).thenAnswer(invocation -> {
+        when(runner.run(any(), any(), anyList(), any(), any(), anyList())).thenAnswer(invocation -> {
             Consumer<String> lines = invocation.getArgument(4);
             stream.forEach(lines);
             return new ContainerRunOutcome(0, String.join("\n", stream), "", false);
@@ -165,7 +165,7 @@ class ClaudeCodeCliAdapterTest {
         String result = "{\"type\":\"result\",\"subtype\":\"success\",\"num_turns\":3,\"result\":\"버튼을 키웠습니다.\","
                 + "\"total_cost_usd\":0.0307,\"usage\":{\"input_tokens\":6,\"cache_creation_input_tokens\":1576,"
                 + "\"cache_read_input_tokens\":15184,\"output_tokens\":989}}";
-        when(runner.run(any(), any(), anyList(), any(), any())).thenAnswer(invocation -> {
+        when(runner.run(any(), any(), anyList(), any(), any(), anyList())).thenAnswer(invocation -> {
             Consumer<String> lines = invocation.getArgument(4);
             lines.accept(result);
             return new ContainerRunOutcome(0, result, "", false);
@@ -183,7 +183,7 @@ class ClaudeCodeCliAdapterTest {
     void aFailedRunsMessageIsTheResultTextNotTheRawStream() {
         // describeFailure shows this to the user; a JSON transcript there would be unreadable.
         String error = "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"result\":\"Invalid API key · Fix external API key\"}";
-        when(runner.run(any(), any(), anyList(), any(), any())).thenAnswer(invocation -> {
+        when(runner.run(any(), any(), anyList(), any(), any(), anyList())).thenAnswer(invocation -> {
             Consumer<String> lines = invocation.getArgument(4);
             lines.accept(error);
             return new ContainerRunOutcome(1, error, "", false);
@@ -197,7 +197,7 @@ class ClaudeCodeCliAdapterTest {
 
     @Test
     void mapsACleanExitToSuccess() {
-        when(runner.run(any(), any(), anyList(), any(), any()))
+        when(runner.run(any(), any(), anyList(), any(), any(), anyList()))
                 .thenReturn(new ContainerRunOutcome(0, "분석 결과", "warn", false));
 
         CodingAgentResult result = adapter.run(command());
@@ -210,7 +210,7 @@ class ClaudeCodeCliAdapterTest {
 
     @Test
     void mapsANonZeroExitToFailureKeepingTheExitCode() {
-        when(runner.run(any(), any(), anyList(), any(), any()))
+        when(runner.run(any(), any(), anyList(), any(), any(), anyList()))
                 .thenReturn(new ContainerRunOutcome(2, "partial", "boom", false));
 
         CodingAgentResult result = adapter.run(command());
@@ -222,7 +222,7 @@ class ClaudeCodeCliAdapterTest {
 
     @Test
     void mapsATimeoutToItsOwnOutcomeRatherThanAPlainFailure() {
-        when(runner.run(any(), any(), anyList(), any(), any()))
+        when(runner.run(any(), any(), anyList(), any(), any(), anyList()))
                 .thenReturn(new ContainerRunOutcome(-1, "so far", "", true));
 
         CodingAgentResult result = adapter.run(command());
@@ -236,7 +236,7 @@ class ClaudeCodeCliAdapterTest {
     @Test
     void retriesWhenTheContainerCouldNotBeProvisioned() {
         properties.setMaxProvisionAttempts(3);
-        when(runner.run(any(), any(), anyList(), any(), any()))
+        when(runner.run(any(), any(), anyList(), any(), any(), anyList()))
                 .thenThrow(new CodingAgentProvisionException("이미지 없음"))
                 .thenThrow(new CodingAgentProvisionException("이미지 없음"))
                 .thenReturn(new ContainerRunOutcome(0, "ok", "", false));
@@ -244,25 +244,25 @@ class ClaudeCodeCliAdapterTest {
         CodingAgentResult result = adapter.run(command());
 
         assertThat(result.success()).isTrue();
-        verify(runner, times(3)).run(any(), any(), anyList(), any(), any());
+        verify(runner, times(3)).run(any(), any(), anyList(), any(), any(), anyList());
     }
 
     @Test
     void givesUpAfterTheConfiguredNumberOfProvisionAttempts() {
         properties.setMaxProvisionAttempts(2);
-        when(runner.run(any(), any(), anyList(), any(), any()))
+        when(runner.run(any(), any(), anyList(), any(), any(), anyList()))
                 .thenThrow(new CodingAgentProvisionException("이미지 없음"));
 
         assertThatThrownBy(() -> adapter.run(command()))
                 .isInstanceOf(CodingAgentProvisionException.class);
 
-        verify(runner, times(2)).run(any(), any(), anyList(), any(), any());
+        verify(runner, times(2)).run(any(), any(), anyList(), any(), any(), anyList());
     }
 
     @Test
     void doesNotRetryAFailureRaisedOnceTheAgentWasAlreadyRunning() {
         properties.setMaxProvisionAttempts(3);
-        when(runner.run(any(), any(), anyList(), any(), any()))
+        when(runner.run(any(), any(), anyList(), any(), any(), anyList()))
                 .thenThrow(new IllegalStateException("실행 중 인터럽트"));
 
         assertThatThrownBy(() -> adapter.run(command()))
@@ -270,6 +270,6 @@ class ClaudeCodeCliAdapterTest {
 
         // Replaying a run that may have already edited the workspace would stack a second
         // partial change on top of the first.
-        verify(runner, times(1)).run(any(), any(), anyList(), any(), any());
+        verify(runner, times(1)).run(any(), any(), anyList(), any(), any(), anyList());
     }
 }

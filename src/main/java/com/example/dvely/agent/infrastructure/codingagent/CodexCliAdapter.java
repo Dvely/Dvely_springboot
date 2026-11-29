@@ -1,6 +1,7 @@
 package com.example.dvely.agent.infrastructure.codingagent;
 
 import com.example.dvely.agent.application.port.out.CodingAgentCommand;
+import com.example.dvely.agent.application.port.out.CodingAgentSkills;
 import com.example.dvely.agent.domain.value.AiProvider;
 import java.util.List;
 import org.springframework.stereotype.Component;
@@ -60,6 +61,12 @@ public class CodexCliAdapter extends AbstractCliCodingAgentAdapter {
     @Override
     protected String cliName() {
         return "Codex";
+    }
+
+    /** Codex lists what is under {@code /etc/codex/skills} by itself, so no flag goes with it. */
+    @Override
+    protected CodingAgentContainerRunner.StagedTree skillTree(CodingAgentSkills skills) {
+        return CodingAgentSkillLayout.codexSkills(skills);
     }
 
     /** {@code exec --json} 의 줄을 읽어 한 일을 넘기고, 마지막 말을 답으로 둔다(#600) */

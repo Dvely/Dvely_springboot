@@ -3,6 +3,7 @@ package com.example.dvely.agent.infrastructure.codingagent;
 import com.example.dvely.agent.application.port.out.CodingAgentCommand;
 import com.example.dvely.agent.application.port.out.CodingAgentPort;
 import com.example.dvely.agent.application.port.out.CodingAgentResult;
+import com.example.dvely.agent.application.port.out.CodingAgentSkills;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
@@ -69,6 +70,20 @@ abstract class AbstractCliCodingAgentAdapter implements CodingAgentPort {
     protected abstract String cliName();
 
     /**
+     * Where this CLI finds {@code skills} (#725): the files to stage before it starts. Only asked
+     * when the command carries skills — a run without them stages nothing.
+     */
+    protected abstract CodingAgentContainerRunner.StagedTree skillTree(CodingAgentSkills skills);
+
+    /**
+     * Flags that make this CLI use the staged skills, placed after every other flag and right
+     * before the prompt; none by default. Only added when the command carries skills.
+     */
+    protected List<String> skillArgs() {
+        return List.of();
+    }
+
+    /**
      * Reads the CLI's stdout line by line while it runs (#600), or {@code null} when this CLI's
      * output is only read at the end. The reader reports activity to
      * {@link CodingAgentCommand#onActivity()} and may turn the raw stdout into the run's answer.
@@ -109,6 +124,12 @@ abstract class AbstractCliCodingAgentAdapter implements CodingAgentPort {
             argv.add(model());
         }
         argv.addAll(extraArgs());
+        CodingAgentSkills skills = command.skills();
+        List<CodingAgentContainerRunner.StagedTree> staged = List.of();
+        if (!skills.isEmpty()) {
+            argv.addAll(skillArgs());
+            staged = List.of(skillTree(skills));
+        }
         // The prompt is always the final, separate argv element — never concatenated into a flag
         // and never passed through a shell, so its content cannot become syntax.
         argv.add(command.prompt());
@@ -119,7 +140,7 @@ abstract class AbstractCliCodingAgentAdapter implements CodingAgentPort {
 
         StreamReader reader = streamReader(command);
         CodingAgentContainerRunner.ContainerRunOutcome outcome =
-                runWithProvisionRetry(command, List.copyOf(argv), credential, reader);
+                runWithProvisionRetry(command, List.copyOf(argv), credential, reader, staged);
         String output = reader == null ? outcome.stdout() : reader.answer(outcome.stdout());
         RunUsage usage = reader == null ? null : reader.usage();
         if (usage != null) {
@@ -151,14 +172,15 @@ abstract class AbstractCliCodingAgentAdapter implements CodingAgentPort {
      */
     private CodingAgentContainerRunner.ContainerRunOutcome runWithProvisionRetry(
             CodingAgentCommand command, List<String> argv,
-            CodingAgentContainerRunner.Credential credential, StreamReader reader) {
+            CodingAgentContainerRunner.Credential credential, StreamReader reader,
+            List<CodingAgentContainerRunner.StagedTree> staged) {
 
         int attempts = Math.max(1, properties.getMaxProvisionAttempts());
         CodingAgentProvisionException last = null;
 
         for (int attempt = 1; attempt <= attempts; attempt++) {
             try {
-                return runner.run(command.workspaceDir(), credential, argv, command.timeout(), reader);
+                return runner.run(command.workspaceDir(), credential, argv, command.timeout(), reader, staged);
             } catch (CodingAgentProvisionException e) {
                 last = e;
                 log.warn("코딩 에이전트 컨테이너 준비 실패({}/{}): {}", attempt, attempts, e.getMessage());

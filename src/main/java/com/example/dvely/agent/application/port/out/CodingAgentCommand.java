@@ -20,19 +20,27 @@ import java.util.function.Consumer;
  * @param onActivity   called while the agent runs, once per thing it does (#600); an adapter whose
  *                     CLI streams nothing never calls it. Called on the container stream's thread,
  *                     so it must not throw and must not block for long
+ * @param skills       skills to give the CLI on this run (#725); {@link CodingAgentSkills#NONE}
+ *                     (also what {@code null} becomes) stages nothing and adds no flag
  */
 public record CodingAgentCommand(
         String prompt,
         String workspaceDir,
         String apiKey,
         Duration timeout,
-        Consumer<CodingAgentActivity> onActivity
+        Consumer<CodingAgentActivity> onActivity,
+        CodingAgentSkills skills
 ) {
 
     private static final Consumer<CodingAgentActivity> IGNORE = activity -> { };
 
     public CodingAgentCommand(String prompt, String workspaceDir, String apiKey, Duration timeout) {
-        this(prompt, workspaceDir, apiKey, timeout, null);
+        this(prompt, workspaceDir, apiKey, timeout, null, null);
+    }
+
+    public CodingAgentCommand(String prompt, String workspaceDir, String apiKey, Duration timeout,
+                              Consumer<CodingAgentActivity> onActivity) {
+        this(prompt, workspaceDir, apiKey, timeout, onActivity, null);
     }
 
     public CodingAgentCommand {
@@ -50,11 +58,12 @@ public record CodingAgentCommand(
             throw new IllegalArgumentException("timeout은 0보다 커야 합니다.");
         }
         onActivity = onActivity == null ? IGNORE : onActivity;
+        skills = skills == null ? CodingAgentSkills.NONE : skills;
     }
 
     @Override
     public String toString() {
-        return "CodingAgentCommand[workspaceDir=%s, promptLength=%d, apiKey=***, timeout=%s]"
-                .formatted(workspaceDir, prompt.length(), timeout);
+        return "CodingAgentCommand[workspaceDir=%s, promptLength=%d, apiKey=***, timeout=%s, skills=%s]"
+                .formatted(workspaceDir, prompt.length(), timeout, skills.names());
     }
 }

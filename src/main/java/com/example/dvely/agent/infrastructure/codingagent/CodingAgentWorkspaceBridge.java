@@ -2,6 +2,7 @@ package com.example.dvely.agent.infrastructure.codingagent;
 
 import com.example.dvely.agent.application.port.out.CodingAgentActivity;
 import com.example.dvely.agent.application.port.out.CodingAgentResult;
+import com.example.dvely.agent.application.port.out.CodingAgentSkills;
 import com.example.dvely.agent.domain.value.AiProvider;
 import com.example.dvely.agent.infrastructure.docker.ContainerPaths;
 import com.example.dvely.agent.infrastructure.docker.DockerContainerService;
@@ -78,9 +79,19 @@ public class CodingAgentWorkspaceBridge {
     /** @param onActivity what the agent does while it runs (#600), or {@code null} to ignore it */
     public String run(String containerId, Long userId, AiProvider provider, String instruction,
                       Consumer<CodingAgentActivity> onActivity) {
+        return run(containerId, userId, provider, instruction, onActivity, CodingAgentSkills.NONE);
+    }
+
+    /**
+     * @param skills the default skills for this run (#725). When there are any, the CLI gets them
+     *               staged and the prompt tells the agent where they are and to follow them
+     */
+    public String run(String containerId, Long userId, AiProvider provider, String instruction,
+                      Consumer<CodingAgentActivity> onActivity, CodingAgentSkills skills) {
+        CodingAgentSkills runSkills = skills == null ? CodingAgentSkills.NONE : skills;
         CodingAgentCapacity.Slot slot = capacity.acquire(userId);
         try {
-            return runHoldingSlot(slot, containerId, userId, provider, instruction, onActivity);
+            return runHoldingSlot(slot, containerId, userId, provider, instruction, onActivity, runSkills);
         } finally {
             slot.close();
         }
@@ -88,7 +99,7 @@ public class CodingAgentWorkspaceBridge {
 
     private String runHoldingSlot(CodingAgentCapacity.Slot slot, String containerId, Long userId,
                                   AiProvider provider, String instruction,
-                                  Consumer<CodingAgentActivity> onActivity) {
+                                  Consumer<CodingAgentActivity> onActivity, CodingAgentSkills skills) {
         Path hostWorkspace = createHostWorkspace();
         try {
             copyOut(containerId, hostWorkspace);
@@ -97,7 +108,8 @@ public class CodingAgentWorkspaceBridge {
             // /workspace/app for it too — the same path every other step in the pipeline uses.
             CodingAgentResult result;
             try {
-                result = executionService.run(userId, provider, prompt(provider, instruction), hostWorkspace.toString(), onActivity);
+                result = executionService.run(userId, provider, prompt(provider, instruction, skills),
+                        hostWorkspace.toString(), onActivity, skills);
             } finally {
                 slot.close();
             }
@@ -146,6 +158,10 @@ public class CodingAgentWorkspaceBridge {
      * that were refused, then told the owner it "could not get permission to run a check".</p>
      */
     static String prompt(AiProvider provider, String instruction) {
+        return prompt(provider, instruction, CodingAgentSkills.NONE);
+    }
+
+    static String prompt(AiProvider provider, String instruction, CodingAgentSkills skills) {
         return """
                 The project is at %s. Work only inside that directory — everything after you (the
                 preview, the change diff, the repository push, the deploy) looks there and nowhere
@@ -156,7 +172,7 @@ public class CodingAgentWorkspaceBridge {
                 yourself. Do NOT start a preview or development server: serving is handled after you
                 finish. A plain HTML/CSS/JS page needs no package.json at all; do not add one just to
                 serve files.
-                %s
+                %s%s
                 When you are done, reply with a short summary for the person who asked — the owner
                 of the app, not a developer. Say what the app can do now, in plain terms. Do not
                 mention file paths, frameworks, containers, or build output, and do not describe what
@@ -167,7 +183,44 @@ public class CodingAgentWorkspaceBridge {
 
                 Request:
                 %s
-                """.formatted(ContainerPaths.APP_DIR, toolsNote(provider), instruction);
+                """.formatted(ContainerPaths.APP_DIR, toolsNote(provider), skillsNote(provider, skills), instruction);
+    }
+
+    /**
+     * What the default skills are and what to do with them (#725). Empty when there are none, so a
+     * run with skills switched off gets the prompt it always had.
+     *
+     * <p>Claude Code is told where each file is and to open it with Read: under {@code --bare} it
+     * shows the model no skill at all, so without the paths it would never open them (see
+     * {@link CodingAgentSkillLayout}). Codex lists the skills it found itself, path included, so
+     * naming them is enough.</p>
+     *
+     * <p>{@code frontend-design} is written for a designer who can ask the client; this run cannot
+     * ask anyone, so the note turns "confirm with the client" into "decide and say what you chose".</p>
+     */
+    private static String skillsNote(AiProvider provider, CodingAgentSkills skills) {
+        if (skills.isEmpty()) {
+            return "";
+        }
+        String how;
+        if (provider == AiProvider.CLAUDE_CODE) {
+            StringBuilder files = new StringBuilder();
+            for (String name : skills.names()) {
+                files.append("- ").append(name).append(": ")
+                        .append(CodingAgentSkillLayout.skillFile(provider, name)).append('\n');
+            }
+            how = "read each skill file in full with the Read tool and follow it:\n" + files;
+        } else {
+            how = "open each of these skills from your skills list, read it in full and follow it.\n";
+        }
+        return """
+
+                This run comes with default skills: %s.
+                Before you create or change any page, component or style, %s\
+                This is a one-shot, non-interactive run, and nobody can answer a question. Where a
+                skill says to confirm something with the client, decide yourself, and mention the
+                choice in one short sentence of your closing summary.
+                """.formatted(String.join(", ", skills.names()), how);
     }
 
     /**
