@@ -1018,11 +1018,17 @@ public class DockerContainerService {
         return files;
     }
 
-    /** 호스트 디렉터리를 컨테이너의 {@code remoteParent} 밑으로 넣는다(디렉터리 이름 그대로). */
+    /**
+     * 호스트 디렉터리를 컨테이너의 {@code remoteParent} 밑으로 넣는다(디렉터리 이름 그대로). 소유자는 아래
+     * {@link #copyArchiveToContainer} 처럼 컨테이너의 실행 사용자로 맞춘다 — 코딩 에이전트 결과를 반입할 때
+     * 이 옵션이 없어 {@code /workspace/app} 이 root 소유로 들어왔고, node 로 도는 프리뷰의 {@code npm install} 이
+     * {@code node_modules} 를 만들지 못해(EACCES) Vite 빌드가 {@code vite: not found} 로 실패했다(#729).
+     */
     public void copyDirectoryToContainer(String containerId, Path hostDir, String remoteParent) {
         dockerClient.copyArchiveToContainerCmd(containerId)
                 .withHostResource(hostDir.toString())
                 .withRemotePath(remoteParent)
+                .withCopyUIDGID(true)
                 .exec();
     }
 
