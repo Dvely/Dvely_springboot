@@ -996,10 +996,11 @@ function inspectPoint(args) {
 
   // ── 화면 찍기(변경 전후 비교) ──────────────────────────────────────────────
   // 문서를 복제해 요소마다 계산된 스타일을 붙이고, SVG foreignObject 로 그려 캔버스에 옮긴다.
-  // 이 문서는 불투명 오리진이라 <img>·배경 그림·웹 글꼴은 그림에 옮길 수 없다(캔버스 오염) —
-  // 그림은 회색 칸으로, 글꼴은 대체 글꼴로 남는다. 입력란은 HTML 이 처음 준 값만(친 값은 넣지 않는다).
+  // 이 문서는 불투명 오리진이라 <img>·배경 그림은 그림에 옮길 수 없다(캔버스 오염) — 회색 칸으로 남는다.
+  // 웹 글꼴은 글꼴 파일을 다시 받아 data: 로 넣는다(아래 "웹 글꼴 담기", 못 받으면 대체 글꼴).
+  // 입력란은 HTML 이 처음 준 값만(친 값은 넣지 않는다).
   var CAPTURE_MAX_NODES = 5000;
-  var CAPTURE_TIMEOUT_MS = 5000;
+  var CAPTURE_TIMEOUT_MS = 3500;
   var CAPTURE_SKIP = { script: 1, noscript: 1, template: 1, style: 1, link: 1, meta: 1, title: 1, base: 1 };
   var CAPTURE_BOX = { img: 1, video: 1, canvas: 1, iframe: 1, picture: 1, object: 1, embed: 1 };
 
@@ -1054,7 +1055,189 @@ function inspectPoint(args) {
     return copy;
   }
 
+  // ── 웹 글꼴 담기 ──────────────────────────────────────────────────────────
+  // 그림은 이 문서 밖(SVG 그림)에서 그려져 문서가 받은 웹 글꼴을 쓰지 못한다. 대체 글꼴은 폭이 달라, 계산된 칸 크기를
+  // 그대로 옮긴 복제본 안에서 제목이 "아메리카/노" 처럼 끊기고 아래 글과 겹쳤다(2026-11-30 녹화 — 기본 스킬이 웹 글꼴을
+  // 쓰게 한 뒤로 흔하다). 문서가 쓰는 @font-face 를 찾아 글꼴 파일을 data: 로 그림 안에 넣는다. 글꼴 서버(Google Fonts 등)는
+  // CORS 를 열어 두어 불투명 오리진에서도 받을 수 있다. 시간 안에 못 받으면 예전처럼 대체 글꼴로 그린다.
+  // 부모(FE)는 답을 6초 기다린다 — 글꼴 2초 + 그리기 3.5초 안에 끝낸다.
+  var FONT_BUDGET_MS = 2000;
+  var FONT_MAX_FILES = 80;
+  var fontFiles = {}; // 글꼴 파일 주소 → Promise<data: 주소 | null>. 두 번째 찍기(고친 뒤)는 받아 둔 것을 쓴다
+  var fontSheets = {}; // 규칙을 읽을 수 없는(다른 오리진) 스타일시트 주소 → Promise<CSS 글 | null>
+
+  function fetchText(url) {
+    return window.fetch(url, { mode: 'cors', credentials: 'omit' })
+      .then(function (r) { return r.ok ? r.text() : null; })
+      .catch(function () { return null; });
+  }
+
+  function fontDataUrl(url) {
+    if (!fontFiles[url]) {
+      fontFiles[url] = window.fetch(url, { mode: 'cors', credentials: 'omit' })
+        .then(function (r) { return r.ok ? r.blob() : null; })
+        .then(function (blob) {
+          if (!blob) return null;
+          return new Promise(function (res) {
+            var reader = new FileReader();
+            reader.onload = function () { res(typeof reader.result === 'string' ? reader.result : null); };
+            reader.onerror = function () { res(null); };
+            reader.readAsDataURL(blob);
+          });
+        })
+        .catch(function () { return null; });
+    }
+    return fontFiles[url];
+  }
+
+  // 문서의 스타일시트에서 @font-face 글을 모은다. 읽을 수 있는 시트는 규칙을, 다른 오리진 시트(Google Fonts 의 link 등)는
+  // 그 주소를 다시 받아 글을 얻는다. @import 는 한 단계만 따라간다.
+  function fontFaceSources() {
+    var jobs = [];
+    var sheets = document.styleSheets;
+    function remote(href) {
+      if (!fontSheets[href]) fontSheets[href] = fetchText(href);
+      return fontSheets[href].then(function (css) { return css ? { css: css, base: href } : null; });
+    }
+    for (var i = 0; i < sheets.length; i++) {
+      var sheet = sheets[i];
+      var rules = null;
+      try {
+        rules = sheet.cssRules;
+      } catch (e) {
+        rules = null;
+      }
+      if (!rules) {
+        if (sheet.href) jobs.push(remote(sheet.href));
+        continue;
+      }
+      var text = '';
+      for (var j = 0; j < rules.length; j++) {
+        var rule = rules[j];
+        if (rule.type === 5) text += rule.cssText + '\n'; // CSSFontFaceRule
+        else if (rule.type === 3 && rule.href) jobs.push(remote(new URL(rule.href, sheet.href || document.baseURI).href));
+      }
+      if (text) jobs.push(Promise.resolve({ css: text, base: sheet.href || document.baseURI }));
+    }
+    return Promise.all(jobs).then(function (found) {
+      // 다시 받은 글 안의 @import(CSS 안에서 Google Fonts 를 부르는 흔한 꼴)
+      var more = [];
+      found.forEach(function (src) {
+        if (!src) return;
+        var re = /@import\s+(?:url\()?\s*['"]?([^'")\s;]+)['"]?\s*\)?/g;
+        var m;
+        while ((m = re.exec(src.css))) more.push(remote(new URL(m[1], src.base).href));
+      });
+      return Promise.all(more).then(function (extra) { return found.concat(extra).filter(Boolean); });
+    });
+  }
+
+  function familyKey(name) {
+    return String(name || '').trim().replace(/^['"]|['"]$/g, '').toLowerCase();
+  }
+
+  // 지금 화면에 쓰인 글꼴 이름과 글자. 글꼴은 그 글자를 담은 조각(unicode-range)만 넣는다 — 한글 글꼴은 조각이 백 개쯤이다
+  function usedFontsAndChars() {
+    var families = {};
+    var seen = {};
+    var all = document.body ? document.body.getElementsByTagName('*') : [];
+    for (var i = 0; i < all.length && i < CAPTURE_MAX_NODES; i++) {
+      var ff = window.getComputedStyle(all[i]).fontFamily;
+      if (seen[ff]) continue;
+      seen[ff] = true;
+      ff.split(',').forEach(function (f) { families[familyKey(f)] = true; });
+    }
+    var chars = {};
+    var text = (document.body && document.body.innerText) || '';
+    for (var k = 0; k < text.length; k++) {
+      var cp = text.codePointAt(k);
+      if (cp > 0xffff) k++;
+      chars[cp] = true;
+    }
+    return { families: families, chars: Object.keys(chars).map(Number) };
+  }
+
+  function rangesHit(range, chars) {
+    if (!range) return true;
+    var spans = range.split(',').map(function (part) {
+      var t = part.trim().replace(/^u\+/i, '');
+      if (!t) return null;
+      if (t.indexOf('?') >= 0) return [parseInt(t.replace(/\?/g, '0'), 16), parseInt(t.replace(/\?/g, 'F'), 16)];
+      var ab = t.split('-');
+      return [parseInt(ab[0], 16), parseInt(ab[ab.length - 1], 16)];
+    }).filter(function (s) { return s && isFinite(s[0]) && isFinite(s[1]); });
+    if (!spans.length) return true;
+    for (var i = 0; i < chars.length; i++) {
+      for (var j = 0; j < spans.length; j++) {
+        if (chars[i] >= spans[j][0] && chars[i] <= spans[j][1]) return true;
+      }
+    }
+    return false;
+  }
+
+  function faceProp(block, name) {
+    var m = new RegExp('(?:^|[;{\\s])' + name + '\\s*:\\s*([^;]+)', 'i').exec(block);
+    return m ? m[1].trim() : '';
+  }
+
+  // 그림에 넣을 @font-face 글: 쓰인 글꼴의, 쓰인 글자를 담은 조각만. 파일 주소는 data: 로 바꾼다
+  function embeddedFontCss() {
+    var used = usedFontsAndChars();
+    return fontFaceSources().then(function (sources) {
+      var faces = [];
+      sources.forEach(function (src) {
+        var re = /@font-face\s*\{([^}]*)\}/gi;
+        var m;
+        while ((m = re.exec(src.css))) {
+          var block = m[1];
+          if (!used.families[familyKey(faceProp(block, 'font-family'))]) continue;
+          if (!rangesHit(faceProp(block, 'unicode-range'), used.chars)) continue;
+          var url = /url\(\s*(['"]?)([^'")]+)\1\s*\)/i.exec(faceProp(block, 'src'));
+          if (!url || /^data:/i.test(url[2])) continue;
+          faces.push({ block: block, url: new URL(url[2], src.base).href });
+        }
+      });
+      faces = faces.slice(0, FONT_MAX_FILES);
+      return Promise.all(faces.map(function (f) { return fontDataUrl(f.url); })).then(function (data) {
+        var css = '';
+        faces.forEach(function (f, i) {
+          if (!data[i]) return;
+          var rest = f.block.replace(/(^|;)\s*src\s*:[^;]*/i, '$1');
+          css += '@font-face{' + rest + ';src:url("' + data[i] + '");}\n';
+        });
+        return css;
+      });
+    });
+  }
+
+  function fontCssWithin(ms) {
+    return new Promise(function (resolve) {
+      var settled = false;
+      var timer = window.setTimeout(function () { settled = true; resolve(''); }, ms);
+      embeddedFontCss().then(function (css) {
+        if (settled) return;
+        window.clearTimeout(timer);
+        resolve(css);
+      }, function () {
+        if (settled) return;
+        window.clearTimeout(timer);
+        resolve('');
+      });
+    });
+  }
+
+  // 문서가 다 뜨고 조금 뒤 글꼴을 미리 받아 둔다. 첫 찍기("보내기 직전")가 글꼴을 받느라 시간을 넘기지 않게
+  function warmFonts() {
+    window.setTimeout(function () { embeddedFontCss().catch(function () {}); }, 1500);
+  }
+  if (document.readyState === 'complete') warmFonts();
+  else window.addEventListener('load', warmFonts);
+
   function capture(maxWidth) {
+    return fontCssWithin(FONT_BUDGET_MS).then(function (fontCss) { return render(maxWidth, fontCss); });
+  }
+
+  function render(maxWidth, fontCss) {
     return new Promise(function (resolve, reject) {
       var body = document.body;
       if (!body) {
@@ -1074,7 +1257,7 @@ function inspectPoint(args) {
         page.setAttribute('style', 'position:absolute;left:' + (-(window.scrollX || 0)) + 'px;top:' + (-(window.scrollY || 0))
           + 'px;width:' + Math.max(vw, document.documentElement.scrollWidth) + 'px;');
         var sheet = document.createElement('style');
-        sheet.appendChild(document.createTextNode(ctx.rules.join('\n')));
+        sheet.appendChild(document.createTextNode((fontCss || '') + ctx.rules.join('\n')));
         root.appendChild(sheet);
         if (bodyCopy) page.appendChild(bodyCopy);
         root.appendChild(page);
