@@ -774,13 +774,16 @@ public class AgentOrchestrator {
      * 태스크의 summary. 화면의 승인 카드와 나란히 놓이지 않으므로 지시문을 그대로 담는다 —
      * 태스크만 조회했을 때 무엇을 기다리는 중인지 알 수 있어야 한다.
      */
+    /**
+     * 태스크 요약이자 타임라인 줄. 타임라인은 이 글을 그대로 보이므로 승인 ID·원시 enum({@code [1695] CHANGE})
+     * 대신 사람이 읽는 유형 이름을 쓴다 — 채팅 안내({@link #buildApprovalChatMessage})와 같은 이유(#457).
+     * 승인 ID 는 태스크의 {@code pendingApprovalId}·승인 탭이 들고 있다.
+     */
     private String buildApprovalSummary(List<Approval> approvals) {
         StringBuilder message = new StringBuilder(APPROVAL_HEADLINE);
         for (Approval approval : approvals) {
-            message.append("\n- [")
-                    .append(approval.getId())
-                    .append("] ")
-                    .append(approval.getType())
+            message.append("\n- ")
+                    .append(ApprovalTypeLabel.of(approval.getType()))
                     .append(": ")
                     .append(approval.getSummary());
         }

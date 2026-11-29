@@ -63,7 +63,7 @@ public class TaskStore {
     @Transactional
     public void save(AgentTask task) {
         runRepository.save(AgentRunEntity.from(task));
-        appendEvent(task.taskId(), "CREATED", task.status(), "Agent task가 생성되었습니다.");
+        appendEvent(task.taskId(), "CREATED", task.status(), "요청을 받았습니다.");
     }
 
     @Transactional(readOnly = true)
@@ -260,7 +260,8 @@ public class TaskStore {
     public void enqueue(String taskId) {
         AgentRunEntity run = requireRun(taskId);
         run.enqueue(false);
-        appendEvent(taskId, "QUEUED", TaskStatus.QUEUED, "Agent task 실행을 대기합니다.");
+        // 타임라인에 그대로 보이는 글이라 사용자 말로 쓴다(내부 용어 "Agent task"·"worker" 를 쓰지 않는다)
+        appendEvent(taskId, "QUEUED", TaskStatus.QUEUED, "실행 순서를 기다리고 있습니다.");
         signalWorkQueued();
     }
 
@@ -335,7 +336,7 @@ public class TaskStore {
                         taskId,
                         "STARTED",
                         TaskStatus.RUNNING,
-                        "Agent worker가 task 실행을 시작했습니다."
+                        "작업을 시작했습니다."
                 ))
                 .toList();
     }

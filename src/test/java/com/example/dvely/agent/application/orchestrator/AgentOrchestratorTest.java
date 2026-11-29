@@ -104,8 +104,8 @@ class AgentOrchestratorTest {
         verify(taskStore).markWaitingApproval(
                 submission.taskId(),
                 "작업 계획을 만들었습니다. 승인 후 실행합니다.\n"
-                        + "- [101] CHANGE: FAQ를 추가한다\n"
-                        + "- [102] DEPLOYMENT: 최신 버전을 배포한다"
+                        + "- 변경 사항 승인: FAQ를 추가한다\n"
+                        + "- 배포 승인: 최신 버전을 배포한다"
         );
         // 채팅에는 지시문을 담지 않는다. 바로 아래 붙는 승인 카드가 같은 summary 를 그리므로
         // 여기까지 실으면 같은 내용이 두 번 보인다. 태스크 summary(위 markWaitingApproval)는
