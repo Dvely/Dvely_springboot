@@ -240,7 +240,10 @@ class DockerContainerServiceTest {
 
         service.createAndStartContainer(ContainerRole.BUILD, 1L, "session-1", 11L, null, null);
 
-        verify(createCommand).withUser(null);
+        // 사용자를 아예 지정하지 않는다(이미지 기본 root). 예전에는 withUser(null) 을 불렀고 이 목(mock)은 그것을
+        // 통과시켰지만, 실제 docker-java 3.7.1 은 null 을 "user was not specified" 로 거절해 빌드 컨테이너가 하나도
+        // 만들어지지 않았다(#731)
+        verify(createCommand, never()).withUser(any());
         verify(dockerClient, never()).execCreateCmd(anyString());   // 소유자 준비도 하지 않는다
     }
 
