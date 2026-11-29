@@ -31,6 +31,8 @@ class ReplyLanguageTest {
         String instruction = ReplyLanguage.append("Create a new single-page project.", "할 일 페이지를 만듭니다");
 
         assertThat(instruction).startsWith("Create a new single-page project.\n\nReply language:")
-                .contains("wrote in Korean").contains("closing summary for them in Korean");
+                .contains("wrote in Korean").contains("closing summary for them in Korean")
+                // 도는 동안 남기는 말도 진행 줄로 그대로 보인다(#600) — 리허설에서 영어로 나왔다
+                .contains("write those in Korean too");
     }
 }

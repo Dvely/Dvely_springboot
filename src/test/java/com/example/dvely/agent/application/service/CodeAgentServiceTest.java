@@ -510,7 +510,8 @@ class CodeAgentServiceTest {
 
         assertThat(instruction.getValue())
                 .startsWith("Create a new single-page project with a title and a button.")
-                .endsWith("Write your closing summary for them in Korean, even though this instruction may be in another language.");
+                .contains("Write your closing summary for them in Korean, even though this instruction may be in another language.")
+                .endsWith("so write those in Korean too.");
     }
 
     // ── write_file 결과가 모델에게 그대로 간다(#617) ─────────────────────────────

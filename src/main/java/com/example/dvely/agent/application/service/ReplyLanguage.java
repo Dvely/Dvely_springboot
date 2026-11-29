@@ -47,7 +47,8 @@ final class ReplyLanguage {
         return of(userSummary)
                 .map(language -> instruction + "\n\nReply language: the person who asked wrote in " + language
                         + ". Write your closing summary for them in " + language
-                        + ", even though this instruction may be in another language.")
+                        + ", even though this instruction may be in another language. Short notes you leave while"
+                        + " working are shown to them live, so write those in " + language + " too.")
                 .orElse(instruction);
     }
 }
