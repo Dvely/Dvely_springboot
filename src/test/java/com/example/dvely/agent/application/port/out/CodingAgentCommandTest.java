@@ -59,4 +59,42 @@ class CodingAgentCommandTest {
         assertThatThrownBy(() -> new CodingAgentCommand("do it", "/workspace", API_KEY, Duration.ZERO))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void theExistingConstructorsCarryNoSkills() {
+        // #725: callers that predate skills must keep running exactly as before.
+        assertThat(command().skills()).isSameAs(CodingAgentSkills.NONE);
+        assertThat(new CodingAgentCommand("do it", "/workspace", API_KEY, Duration.ofMinutes(1), null).skills())
+                .isSameAs(CodingAgentSkills.NONE);
+        assertThat(new CodingAgentCommand("do it", "/workspace", API_KEY, Duration.ofMinutes(1), null, null).skills())
+                .isSameAs(CodingAgentSkills.NONE);
+    }
+
+    @Test
+    void toStringNamesTheSkillsWithoutTheirText() {
+        CodingAgentSkills skills = new CodingAgentSkills(java.util.List.of(new CodingAgentSkills.Skill(
+                "frontend-design", java.util.Map.of("SKILL.md", "Approach this as the design lead"))));
+
+        String text = new CodingAgentCommand("do it", "/workspace", API_KEY, Duration.ofMinutes(1), null, skills).toString();
+
+        assertThat(text).contains("skills=[frontend-design]").doesNotContain("design lead").doesNotContain(API_KEY);
+    }
+
+    @Test
+    void aSkillNameOrFilePathCannotEscapeItsFolder() {
+        for (String name : java.util.List.of("../x", "Frontend", "a b", "a/b", "")) {
+            assertThatThrownBy(() -> new CodingAgentSkills.Skill(name, java.util.Map.of("SKILL.md", "x")))
+                    .as(name).isInstanceOf(IllegalArgumentException.class);
+        }
+        for (String path : java.util.List.of("../SKILL.md", "/etc/passwd", "a/../b", ".hidden")) {
+            assertThatThrownBy(() -> new CodingAgentSkills.Skill("ok", java.util.Map.of("SKILL.md", "x", path, "y")))
+                    .as(path).isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThatThrownBy(() -> new CodingAgentSkills.Skill("ok", java.util.Map.of("README.md", "x")))
+                .as("SKILL.md 없음").isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new CodingAgentSkills(java.util.List.of(
+                new CodingAgentSkills.Skill("ok", java.util.Map.of("SKILL.md", "x")),
+                new CodingAgentSkills.Skill("ok", java.util.Map.of("SKILL.md", "y")))))
+                .as("이름 중복").isInstanceOf(IllegalArgumentException.class);
+    }
 }
