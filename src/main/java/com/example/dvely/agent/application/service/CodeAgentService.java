@@ -255,7 +255,14 @@ public class CodeAgentService {
             // 같은 빌드형 앱은 dist 가 없어 "빌드 결과 디렉터리를 찾지 못했습니다" 로 실패했다(2026-11-30 실측).
             // build 스크립트가 있으면 여기서 빌드한다. 실패는 아래 빌드실패 경로(분석·재시도)로 간다
             if (provider.isCodingAgent()) {
-                previewWorkspaceService.buildIfConfigured(containerId);
+                try {
+                    previewWorkspaceService.buildIfConfigured(containerId);
+                } catch (RuntimeException buildFailure) {
+                    // 아래 서빙 실패처럼 세션을 닫는다. PROVISIONING 으로 두면 재시도가 새 세션을 또 만들어, 서빙
+                    // 단계가 같은 태스크의 준비 중 세션 둘을 만나 깨졌다(markServing 단일 결과 조회)
+                    previewSessionService.markServeFailed(taskId, "프로젝트 빌드에 실패했습니다. 고쳐서 다시 빌드합니다.");
+                    throw buildFailure;
+                }
             }
             codingAgentActivityLog.previewStarting(taskId);
             try {

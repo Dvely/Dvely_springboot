@@ -559,6 +559,8 @@ class CodeAgentServiceTest {
         order.verify(codingAgentWorkspaceBridge).run(eq(CONTAINER_ID), eq(USER_ID), eq(AiProvider.CLAUDE_CODE), anyString(), any(), any());
         order.verify(dockerService).execWithExitCode(eq(CONTAINER_ID), contains("npm run build"));
         verify(codingAgentActivityLog, never()).previewStarting(TASK_ID);
+        // 준비 중 세션을 남기지 않는다 — 남기면 재시도의 새 세션과 겹쳐 서빙 단계가 깨진다
+        verify(previewSessionService).markServeFailed(eq(TASK_ID), anyString());
     }
 
     /** API 루프에는 스킬이 붙지 않으므로 설정을 읽지도 않는다. */
