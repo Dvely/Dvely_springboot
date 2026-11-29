@@ -541,6 +541,26 @@ class CodeAgentServiceTest {
         assertThatThrownBy(() -> execute(AiProvider.CODEX)).isSameAs(stop);
     }
 
+    /**
+     * 코딩 에이전트는 자기 컨테이너에서 빌드하지 못한다 — 반입 뒤 build 스크립트가 있으면 프리뷰 컨테이너에서 빌드하고 나서
+     * 서빙한다. 안 그러면 Vite 앱은 dist 가 없어 실패했다(2026-11-30 실측).
+     */
+    @Test
+    void aCodingAgentRunIsBuiltInThePreviewContainerBeforeItIsServed() {
+        when(codingAgentWorkspaceBridge.run(eq(CONTAINER_ID), eq(USER_ID), eq(AiProvider.CLAUDE_CODE), anyString(), any(), any()))
+                .thenReturn("만들었습니다");
+        when(dockerService.exec(eq(CONTAINER_ID), contains("s.build?'yes':'no'"))).thenReturn("yes");
+        when(dockerService.execWithExitCode(eq(CONTAINER_ID), contains("npm run build")))
+                .thenReturn(new com.example.dvely.agent.infrastructure.docker.DockerContainerService.ExecResult(1, "boom"));
+
+        assertThatThrownBy(() -> execute(AiProvider.CLAUDE_CODE)).isNotNull();
+
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(codingAgentWorkspaceBridge, dockerService);
+        order.verify(codingAgentWorkspaceBridge).run(eq(CONTAINER_ID), eq(USER_ID), eq(AiProvider.CLAUDE_CODE), anyString(), any(), any());
+        order.verify(dockerService).execWithExitCode(eq(CONTAINER_ID), contains("npm run build"));
+        verify(codingAgentActivityLog, never()).previewStarting(TASK_ID);
+    }
+
     /** API 루프에는 스킬이 붙지 않으므로 설정을 읽지도 않는다. */
     @Test
     void theToolLoopNeverAsksForSkills() {

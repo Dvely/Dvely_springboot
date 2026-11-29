@@ -250,6 +250,13 @@ public class CodeAgentService {
             // 세션은 PROVISIONING 으로 만들어져 있다. 서버가 실제로 뜬 뒤에만 ACTIVE 로 올려야
             // FE 가 "열면 보인다"는 계약대로 iframe 을 붙일 수 있다. 실패하면 PROVISIONING 인 채
             // 두지 않고 사유와 함께 FAILED 로 닫는다 — 안 그러면 FE 가 준비 중 화면을 무한히 돈다.
+            // API 루프는 모델이 컨테이너 안에서 직접 빌드한다(시스템 프롬프트가 시킨다). 코딩 에이전트는 자기
+            // 컨테이너(레지스트리가 막혀 있다)에서 빌드하지 못하고, 다리는 반입 뒤 npm install 만 한다 — 그래서 Vite
+            // 같은 빌드형 앱은 dist 가 없어 "빌드 결과 디렉터리를 찾지 못했습니다" 로 실패했다(2026-11-30 실측).
+            // build 스크립트가 있으면 여기서 빌드한다. 실패는 아래 빌드실패 경로(분석·재시도)로 간다
+            if (provider.isCodingAgent()) {
+                previewWorkspaceService.buildIfConfigured(containerId);
+            }
             codingAgentActivityLog.previewStarting(taskId);
             try {
                 // 에이전트가 만든 코드도 런타임 타입에 맞춰 서빙한다(정적/NODE_SERVER/JAVA).
