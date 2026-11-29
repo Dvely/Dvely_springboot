@@ -14,6 +14,7 @@ import com.example.dvely.agent.domain.value.AiModelOptions;
 import com.example.dvely.agent.domain.value.AiProvider;
 import com.example.dvely.agent.infrastructure.config.AiProperties;
 import com.example.dvely.agent.infrastructure.codingagent.CodingAgentWorkspaceBridge;
+import com.example.dvely.agentskill.application.AgentSkillService;
 import com.example.dvely.agent.infrastructure.docker.DockerContainerService;
 import com.example.dvely.common.exception.LlmProviderException;
 import com.example.dvely.common.limit.UserLimitExceededException;
@@ -82,6 +83,7 @@ public class CodeAgentService {
     private final PreviewPinSourceFinder  previewPinSourceFinder;
     private final CodingAgentActivityLog  codingAgentActivityLog;
     private final PreviewSnapshotService  previewSnapshotService;
+    private final AgentSkillService       agentSkillService;
 
     private static final String SYSTEM_PROMPT = """
             You are an expert full-stack developer working inside a Docker container (node:20-alpine).
@@ -239,8 +241,10 @@ public class CodeAgentService {
                 // preview container. The bridge carries the project across and back, so the rest of
                 // the step — preview launch, diff, push — sees the same /workspace/app it always has.
                 // 도는 동안 한 일(읽기·고치기·명령)은 태스크 이벤트로 남아 타임라인에 바로 보인다(#600)
+                // 기본 스킬(#725)은 사용자가 끄지 않았으면 붙는다. 파일과 "읽고 따르라" 는 안내가 함께 간다
                 case CLAUDE_CODE, CODEX -> codingAgentWorkspaceBridge.run(
-                        containerId, userId, provider, instruction, codingAgentActivityLog.forTask(taskId));
+                        containerId, userId, provider, instruction, codingAgentActivityLog.forTask(taskId),
+                        agentSkillService.skillsFor(userId));
             };
 
             // 세션은 PROVISIONING 으로 만들어져 있다. 서버가 실제로 뜬 뒤에만 ACTIVE 로 올려야

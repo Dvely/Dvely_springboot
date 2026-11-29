@@ -305,6 +305,8 @@ class UserWithdrawalServiceTest {
                 values (?, 'WEB', 'http://localhost:5173', ?, ?, 'abcdef', ?)
                 """, f.userId, String.format("%064x", System.nanoTime() + 2), String.format("%064x", System.nanoTime() + 3),
                 LocalDateTime.now().plusHours(1));
+        // 코딩 에이전트 기본 스킬 설정(#725). 기본키가 user_id 라 자동 증가 키가 없다
+        jdbc.update("insert into coding_agent_preferences (user_id, default_skills_enabled) values (?, 0)", f.userId);
 
         f.deliveryId = MARK + "d-" + unique;
         jdbc.update("insert into webhook_deliveries (delivery_id, event_type, payload) values (?, 'push', ?)", f.deliveryId,
@@ -346,6 +348,7 @@ class UserWithdrawalServiceTest {
         where.put("ai_provider_credentials", "user_id = " + f.userId);
         where.put("api_tokens", "user_id = " + f.userId);
         where.put("device_share_links", "user_id = " + f.userId);
+        where.put("coding_agent_preferences", "user_id = " + f.userId);
         where.put("webhook_deliveries", "delivery_id = '" + f.deliveryId + "'");
 
         // 세는 테이블이 탈퇴가 다루는 테이블과 정확히 같아야 한다 — 하나라도 빠지면 이 테스트가 그 테이블을 보지 않는 것이다
