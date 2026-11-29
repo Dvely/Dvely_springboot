@@ -544,9 +544,25 @@ public class PreviewWorkspaceService {
                 .toList();
     }
 
+    /**
+     * 빌드를 거쳐야 하는 프로젝트 루트인가. package.json 이 있어도 {@code build} 스크립트가 없으면 아니다 — 정적 HTML 에
+     * 서버 실행용 package.json({@code "start": "serve ."} 따위)만 곁들인 사이트는 루트가 곧 결과물이다(2026-11-29 실측:
+     * Claude Code 가 카페 메뉴 페이지에 그런 package.json 을 붙이자 "빌드 결과물 없음" 으로 실패했다). 빌드 스크립트를
+     * 확인하지 못하면(노드 없음·읽을 수 없음·이상한 경로) 지금처럼 빌드가 필요한 루트로 본다.
+     */
     private boolean isProjectSourceRoot(String containerId, String directory) {
         String result = dockerService.exec(containerId,
                 "[ -f " + directory + "/package.json ] && echo exists || echo missing");
-        return "exists".equals(result.trim());
+        if (!"exists".equals(result.trim())) {
+            return false;
+        }
+        if (directory.contains("'")) {
+            return true;
+        }
+        // 경로는 셸 낱말로만 넘긴다(작은따옴표 안). 스크립트는 그 경로의 package.json 에 build 스크립트가 있는지만 본다
+        String scripts = dockerService.exec(containerId,
+                "node -e \"const s=(require(require('path').join(process.argv[1],'package.json')).scripts)||{};"
+                        + "process.stdout.write(s.build?'build':'static')\" '" + directory + "' 2>/dev/null || echo build");
+        return !"static".equals(scripts.trim());
     }
 }

@@ -154,7 +154,8 @@ public class CodingAgentWorkspaceBridge {
                 Implement what is requested, completely. If you need a package, add it to
                 package.json — dependencies are installed after you finish, so do not install them
                 yourself. Do NOT start a preview or development server: serving is handled after you
-                finish.
+                finish. A plain HTML/CSS/JS page needs no package.json at all; do not add one just to
+                serve files.
                 %s
                 When you are done, reply with a short summary for the person who asked — the owner
                 of the app, not a developer. Say what the app can do now, in plain terms. Do not

@@ -375,6 +375,34 @@ class CodeAgentServiceTest {
     }
 
     @Test
+    void servesAStaticRootWhosePackageJsonHasNoBuildScript() {
+        // 2026-11-29 실측: Claude Code 가 정적 카페 페이지에 "start": "serve ." 만 있는 package.json 을 붙였다.
+        // package.json 이 있다는 것만으로 빌드가 필요한 루트로 보고 빼서 "빌드 결과물 없음" 으로 실패했다
+        when(claudeToolPort.completeWithTools(anyString(), anyList(), anyList(), any()))
+                .thenReturn(textResponse("카페 메뉴 페이지를 만들었습니다."));
+        when(dockerService.exec(eq(CONTAINER_ID), anyString())).thenAnswer(invocation -> {
+            String command = invocation.getArgument(1);
+            if (command.contains("serve_ready")) {
+                return "serve_ready=yes";
+            }
+            if (command.startsWith("find /workspace -name 'index.html'")) {
+                return "/workspace/app/index.html\n";
+            }
+            if (command.startsWith("[ -f ")) {
+                return command.contains("/workspace/app/package.json") ? "exists" : "missing";
+            }
+            if (command.startsWith("node -e") && command.contains("'/workspace/app'")) {
+                return "static";
+            }
+            return "missing";
+        });
+
+        service.execute(step(), AiProvider.ANTHROPIC, USER_ID, null, TASK_ID);
+
+        verify(dockerService).exec(eq(CONTAINER_ID), contains("npx serve -s /workspace/app"));
+    }
+
+    @Test
     void skipsTheSourceRootAndTakesTheBuildOutputWhenBothCarryAnIndexHtml() {
         // The realistic Vite layout once a build has run under a directory the known-name check
         // does not cover: both /workspace/web and /workspace/web/output hold an index.html, and
