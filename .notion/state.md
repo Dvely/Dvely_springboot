@@ -2090,6 +2090,17 @@ npm 의 `@qeploy/cli` 는 0.1.4 라 `share`(§4.60~§4.62)가 없다. client·mc
 - 실측: 전용 시뮬레이터의 3행 SwiftUI `List`(임시 앱, 실측 뒤 지움) → 「고르기」·「팀」 모두 `peers 3/3`. Android 는 픽스처(디스크 여유로 에뮬레이터 못 띄움)
 - 테스트: CLI 425(새 5 — Android 목록 카드·같은 `resource-id`·플랫폼 id 제외, iOS `Cell`·이름 없는 행, 규칙 없으면 세지 않음)
 
+## 4.90 프레임워크 없이 Node 로 쓴 서버도 서버 프리뷰로 (Issue #733, 2026-11-30)
+
+12/1 본선 시연 녹화에서 에이전트가 만든 "오늘의 커피"(`node:http` + `mysql2`, `"start": "NODE_ENV=production node server.js"`)의 프리뷰가 STATIC 으로 떴다(`type=STATIC source=DETECTED`). `npx serve -s dist` 가 `POST /api/orders` 에도 index.html 을 돌려줘, 앱이 "Cannot read properties of null (reading 'order')" 창을 띄웠다. 프리뷰 DB 도 만들지 않았다.
+
+- 원인: `PreviewRuntimeDetector` 가 `start` 스크립트 **와** 알려진 프레임워크(next·express·koa·fastify·nest·hapi)가 함께 있어야 NODE_SERVER 로 봤다
+- 지금: `start` 가 있고 다음 중 하나면 NODE_SERVER — ① 알려진 프레임워크(dependencies·devDependencies, 지금과 같음) ② 서버에서만 쓰는 DB 드라이버·ORM(mysql2·mysql·pg·postgres·mongodb·mongoose·@prisma/client·sequelize·typeorm·knex·better-sqlite3·sqlite3·drizzle-orm, **dependencies 에 있을 때만**) ③ `start` 가 Node 로 파일을 직접 실행(`node server.js`·`NODE_ENV=production node …`·`node -r dotenv/config src/index.js`·`tsc && node dist/index.js`·`tsx`·`nodemon`·`bun <파일>`, `node node_modules/…` 는 제외)
+- 정적 SPA(`vite`·`react-scripts start`·`serve -s dist`·`http-server`·`bun run dev`)와 `start` 없음·깨진 package.json 은 그대로 STATIC. 저장된 설정(STORED)이 있으면 감지하지 않는 것도 그대로
+- 판정을 컨테이너 안 `node -e` 문자열에서 Java 순수 함수(`looksLikeNodeServer(String)`, Jackson 파싱)로 옮겼다. 컨테이너에서는 `cat package.json` 만 한다
+- 테스트: `PreviewRuntimeDetectorTest` 24(실제 앱 package.json, 시작 명령 9·정적 9, devDependencies 의 드라이버, 깨진 입력, 컨테이너 읽기 2), `PreviewBackendRuntimeIntegrationTest`(`-Ddocker.it=true`)에 진짜 컨테이너의 node:http+mysql2 → NODE_SERVER, vite → STATIC
+- 실측(로컬 BE + 실제 저장소 cukity/cafe-menu, 프로젝트 1719): `type=NODE_SERVER source=DETECTED` → 프리뷰 MySQL 자동 생성 → 게이트웨이로 `POST /api/orders` 201·`GET` 에 저장된 주문, 헤드리스 Chrome 으로 담기 → 주문하기 → "주문했어요 · 주문번호 2번"(페이지 오류 0)
+
 ## 4.89 코딩 에이전트 기본 스킬 + 끄기 (Issue #725, 2026-11-30)
 
 사용자 키로 도는 코딩 에이전트(Claude Code·Codex CLI)에 공개 스킬 둘을 기본으로 붙인다 — 만든 웹 앱이 더 낫게 보이고 실제로 동작하게. 사용자가 끌 수 있다. 설계·실측 `docs/byok-coding-agent-design.md` "기본 스킬", API `api.md` §9.7.
