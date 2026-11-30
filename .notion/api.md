@@ -1419,7 +1419,7 @@ DELETE /projects/{id}?deleteMode=…  → 204
 - `GET /api/v1/projects/{projectId}/preview-session` — 프로젝트의 현재 프리뷰(작업 프리뷰/현재 상태 프리뷰 중 최근 것). ACTIVE 세션은 컨테이너 생존을 확인한 뒤에만 반환한다
 - `POST /api/v1/projects/{projectId}/preview-session` — 작업 지시 없이 `preview` 브랜치 현재 상태로 프리뷰 생성. `?force=true`면 붙지 않고 항상 새로 빌드(202). 그 프로젝트에 작업이 쓰는 프리뷰가 있으면 `409 PREVIEW_IN_USE`
 - `POST /api/v1/preview-sessions/{previewSessionId}/access` — 열람 권한 발급(소유권 쿠키 + accessToken 회전, Issue #77). iframe 표시 직전 필수
-- `GET /api/v1/projects/{projectId}/preview/runtime` — 프리뷰 런타임 설정 조회. 저장값이 없으면 `source=DEFAULT`(`STATIC`). 실제 기동 시에는 저장값이 없으면 클론 내용으로 자동 감지한다(`DETECTED`)
+- `GET /api/v1/projects/{projectId}/preview/runtime` — 프리뷰 런타임 설정 조회. 저장값이 없으면 `source=DEFAULT`(`STATIC`). 실제 기동 시에는 저장값이 없으면 클론 내용으로 자동 감지한다(`DETECTED` — build.gradle·pom.xml 이면 `JAVA_FULLSTACK`, package.json 에 `start` 가 있고 알려진 프레임워크·DB 드라이버·`node <파일>` 실행 중 하나면 `NODE_SERVER`, 그 외 `STATIC`. 규칙은 `state.md` §4.90, #733)
 - `PUT /api/v1/projects/{projectId}/preview/runtime` — **전체 교체**. 본문 `{runtimeType(STATIC|NODE_SERVER|JAVA_FULLSTACK, 필수), startCommand, apiPathPrefix, healthPath, dbEngine(MYSQL|POSTGRESQL)}`. 비운 `apiPathPrefix`는 `/api`, `dbEngine`은 `MYSQL`, `healthPath`는 null로 리셋된다. 일부만 바꾸려면 GET 값을 그대로 실어 보낸다(채팅 `RUNTIME_SETUP`은 부분 갱신). 응답 `source`: `STORED`|`DEFAULT`|`DETECTED`. 남의·없는 프로젝트는 `404`
 
 Preview URL은 `/api/v1/previews/{previewSessionId}/{accessToken}/...` gateway 형식으로 발급되며, 오리진은 서버 설정(`qeploy.preview.gateway-base-url`)에서 온다. 게이트웨이는 위 access 발급으로 받은 소유권 쿠키가 없으면 문서 탐색에 **401**을 반환한다(서브리소스는 accessToken URL만으로 통과, §13.4 참고).
