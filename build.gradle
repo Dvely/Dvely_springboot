@@ -1,7 +1,7 @@
 plugins {
 	id 'java'
 	id 'jacoco'
-	id 'org.springframework.boot' version '4.0.5'
+	id 'org.springframework.boot' version '4.2.0'
 	id 'io.spring.dependency-management' version '1.1.7'
 }
 
@@ -25,7 +25,7 @@ repositories {
 }
 
 dependencies {
-	implementation platform('software.amazon.awssdk:bom:2.46.8')
+	implementation platform('software.amazon.awssdk:bom:2.60.0')
 	implementation 'org.springframework.boot:spring-boot-starter-security'
 	implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
 	implementation 'org.springframework.boot:spring-boot-starter-validation'
@@ -44,13 +44,13 @@ dependencies {
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 	testAnnotationProcessor 'org.projectlombok:lombok'
 	runtimeOnly 'com.mysql:mysql-connector-j'
-    implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.0'
-    implementation 'org.springdoc:springdoc-openapi-starter-webmvc-api:3.2.0'
+    implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.1'
+    implementation 'org.springdoc:springdoc-openapi-starter-webmvc-api:3.2.1'
 
     // JWT (서비스용 HS256 + GitHub App용 RS256)
-    implementation 'io.jsonwebtoken:jjwt-api:0.12.6'
-    runtimeOnly 'io.jsonwebtoken:jjwt-impl:0.12.6'
-    runtimeOnly 'io.jsonwebtoken:jjwt-jackson:0.12.6'
+    implementation 'io.jsonwebtoken:jjwt-api:0.13.0'
+    runtimeOnly 'io.jsonwebtoken:jjwt-impl:0.13.0'
+    runtimeOnly 'io.jsonwebtoken:jjwt-jackson:0.13.0'
 
     // 폐기 토큰 인메모리 캐시. 직접 만들면 만료·크기 제한·동시성 제거를 손으로 쥐어야 하는데,
     // 이건 인증 경계라 그 자리에서 나는 버그의 대가가 크다. 버전은 Spring Boot BOM 이 관리하고
@@ -58,7 +58,7 @@ dependencies {
     implementation 'com.github.ben-manes.caffeine:caffeine'
 
     // PEM 키 파싱 (GitHub App PKCS1 private key)
-    implementation 'org.bouncycastle:bcpkix-jdk18on:1.86'   // 1.78.1 은 CVE-2025-8916·CVE-2026-5588(1.84 에서 수정)
+    implementation 'org.bouncycastle:bcpkix-jdk18on:1.87'   // 1.78.1 은 CVE-2025-8916·CVE-2026-5588(1.84 에서 수정)
 
     // Docker Java SDK
     // 3.7.1: 3.3.6's Capability enum can't deserialize the "CAP_"-prefixed capability names that
@@ -71,7 +71,7 @@ dependencies {
 
     // 서버 측 git 작업(#523). 컨테이너 작업 트리 스냅샷을 서버에서 커밋·push 하고 diff 를 만든다.
     // 버전 고정: 2026-09 최신 안정판(EDL 1.0).
-    implementation 'org.eclipse.jgit:org.eclipse.jgit:7.8.0.202609011348-r'
+    implementation 'org.eclipse.jgit:org.eclipse.jgit:7.8.1.202611041320-r'
 
     // Cloud connection verification
     implementation 'software.amazon.awssdk:sts'
@@ -85,7 +85,7 @@ dependencies {
     implementation 'software.amazon.awssdk:cloudfront'
     implementation 'software.amazon.awssdk:acm'
     implementation 'software.amazon.awssdk:url-connection-client'
-    implementation 'com.google.auth:google-auth-library-oauth2-http:1.54.0'
+    implementation 'com.google.auth:google-auth-library-oauth2-http:1.59.0'
 }
 
 tasks.named('test') {
