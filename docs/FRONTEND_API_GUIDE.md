@@ -2,7 +2,7 @@
 
 이 문서는 프론트엔드 개발자가 Swagger UI와 함께 참고하는 통합 작업 문서입니다. 컨트롤러·DTO·설계서(`.agent-team/04-architecture/`)의 실제 계약만을 근거로 작성했으며, 추측/날조된 필드나 동작은 없습니다. 필드 하나하나의 상세 스키마(타입, `nullable`, `example`)는 Swagger UI(`/swagger-ui/index.html`)가 항상 최신 소스이므로, 이 문서는 **"무엇을 언제 왜 호출하는가"**에 집중하고 세부 스키마는 Swagger로 위임합니다.
 
-- **컨트롤러 수**: 22개 · **엔드포인트 매핑 수**: 112개 (2026-09-08 실측)
+- **컨트롤러 수**: 25개 · **엔드포인트 매핑 수**: 124개 (2026-11-12 실측, DeviceShare +3. 셈법은 `.notion/api.md` §1)
 - 아래 §4 카탈로그는 아직 전수가 아니다. `AuditLog` · `DatabaseProvisioning` · `DomainTls` · `PreviewRuntimeConfig` · `ServerProvisioning` 컨트롤러는 절이 없으므로, 그 영역은 Swagger UI 를 정본으로 본다.
 - **작성 기준 커밋**: main `eb0ec2d` (U0~U7 · I45 · Cost(#58) · CloudOps(#59) · 결과 승인 2단계(#56) · pendingApprovalId/retryable 재정의(#57) · retry TOCTOU 제거(#64) · 결과 게이트 이력 판정 보강(#62) 머지 완료)
 
@@ -104,6 +104,96 @@ FE: window.location = url
 
 새 저장소 생성 등 GitHub App User Token이 필요한 호출에서 `bad_refresh_token` 오류 메시지를 받으면 이 플로우로 유도하세요.
 
+### 2.7 회원 탈퇴 (#613, FE #203)
+
+```
+GET    /api/v1/users/me/withdrawal   (탈퇴 화면을 열 때)
+→ { withdrawable, liveResources: [ { type, id, projectId, label, status } ] }
+
+DELETE /api/v1/users/me              (확인 뒤)
+→ 200: 탈퇴 완료. 로컬 저장소를 비우고(clearAppStorage) 랜딩으로
+→ 409 WITHDRAWAL_BLOCKED: AWS 에 자원이 남아 있음. 아무것도 지워지지 않았고 로그인도 그대로
+```
+
+**사용자 AWS 계정에 자원이 남아 있으면 탈퇴하지 못합니다.** 탈퇴하면 그 자원을 Qeploy 에서 볼 수도 끌 수도 없는데 과금은 계속되기 때문입니다. 그래서 화면을 열 때 `GET /users/me/withdrawal` 로 목록을 받아, `withdrawable` 이 `false` 면 먼저 정리하게 안내하세요. 이미 삭제한 프로젝트의 자원도 목록에 나옵니다. `projectId` 가 `GET /projects` 목록에 없으면 삭제한 프로젝트입니다.
+
+| `type` | 화면에 쓸 이름 | `label` | 정리 방법 |
+|---|---|---|---|
+| `SERVER` | EC2 서버 | 인스턴스 id | `POST /api/v1/servers/{id}/terminate`. 삭제한 프로젝트의 서버도 이 id 로 끌 수 있으니 탈퇴 화면에 버튼을 둘 수 있습니다 |
+| `DATABASE` | 데이터베이스 | `RDS MYSQL` 처럼 방식과 엔진 | `DELETE /api/v1/databases/{id}`. 삭제한 프로젝트의 DB 도 됩니다 |
+| `CDN` | HTTPS 도메인(CloudFront) | 도메인 이름 | `DELETE /api/v1/domains/{id}`(202, 에이전트 작업 — 도메인 승인 정책이 켜져 있으면 승인 뒤 해제, §4.7). 해제하면 다음 조회에서 `CDN_DELETION` 으로 바뀝니다. **삭제한 프로젝트의 도메인은 404 라 풀 수 없습니다** — 운영팀 문의로 안내하세요 |
+| `CDN_DELETION` | 정리 중인 CloudFront | 호스트 이름 | 기다립니다. 서버가 1분마다 이어서 지우며 CloudFront 비활성화에 수 분~수십 분 걸립니다. `projectId` 는 항상 `null` 입니다 |
+| `DEPLOYMENT` | 진행 중인 배포 | 배포 제목 | 기다립니다. 끝나면 목록에서 빠집니다 |
+
+정리 버튼을 누른 뒤에는 `GET /users/me/withdrawal` 을 다시 불러 목록을 갱신하세요. 이 조회는 DB 만 읽으므로 몇 번을 불러도 됩니다.
+
+**조회가 비었어도 `DELETE` 가 409 일 수 있습니다** — 확인 창을 띄운 사이 배포가 시작된 경우 등. 서버가 삭제 직전에 한 번 더 확인하기 때문입니다. 이때 본문의 `data` 에 같은 모양의 목록이 실려 있습니다(오류 응답에 `data` 가 실리는 몇 안 되는 경우, §3.3). axios 의 `error.response.data.data.liveResources` 로 읽을 수 있고, `ApiError` 로 바꾸는 경로에서는 `data` 가 버려지니 그때는 `GET /users/me/withdrawal` 을 다시 부르면 됩니다.
+
+```json
+{
+  "status": 409,
+  "code": "WITHDRAWAL_BLOCKED",
+  "message": "AWS 계정에 아직 정리하지 않은 자원이 1개 있어 탈퇴할 수 없습니다.",
+  "data": {
+    "withdrawable": false,
+    "liveResources": [
+      { "type": "SERVER", "id": 3, "projectId": 11, "label": "i-0abc", "status": "RUNNING" }
+    ]
+  }
+}
+```
+
+**성공(200)한 뒤 `DELETE /auth/logout` 을 부르지 마세요.** 탈퇴에 쓴 access 토큰은 이미 폐기됐고 refresh 토큰은 모두 지워져 401 이 납니다. 로컬 저장소만 비우면 됩니다.
+
+확인 창에 알릴 내용:
+
+- **지워지는 것**: 계정, 프로젝트(삭제한 것 포함)와 그 기록, 대화, 에이전트 작업 기록, 클라우드 연결, AI 키, 액세스 토큰(PAT). 진행 중인 에이전트 작업은 취소되고 프리뷰는 닫힙니다
+- **지워지지 않는 것**: 사용자의 GitHub 저장소, AWS 계정의 자원
+- **GitHub App 은 직접 해제해야 합니다**: GitHub → Settings → Applications → Installed GitHub Apps(`https://github.com/settings/installations`)에서 Qeploy 의 App(운영 등록 이름 `dvely-github-app`, dev 는 `dvely-test-app`)을 Configure → Uninstall. 조직에 설치했다면 그 조직의 Settings → GitHub Apps 에서 합니다. Qeploy 가 대신 해제하지 않습니다
+- 같은 GitHub 계정으로 다시 로그인하면 이전 데이터 없이 새 계정으로 시작합니다
+
+그 밖에:
+
+- 개인 액세스 토큰(PAT)으로는 탈퇴할 수 없습니다(403). 브라우저 로그인으로만 됩니다
+- 다른 기기의 로그인은 access 토큰 만료(최대 1시간)까지 남지만 할 수 있는 일이 없고, 토큰 갱신은 401 입니다
+
+### 2.8 프로젝트 삭제 (#595, FE #186)
+
+```
+GET    /api/v1/projects/{id}/deletion   (삭제 확인 창을 열 때)
+→ { deletable, liveResources: [ { type, id, projectId, label, status } ] }
+
+DELETE /api/v1/projects/{id}?deleteMode=…   (확인 뒤)
+→ 204: 삭제 완료
+→ 409 PROJECT_DELETION_BLOCKED: AWS 에 이 프로젝트의 자원이 남아 있음. 아무것도 지워지지 않았다(GitHub 저장소도 그대로)
+```
+
+**이 프로젝트로 만든 서버·DB 가 사용자 AWS 계정에 살아 있으면 프로젝트를 지우지 못합니다.** 프로젝트가 목록에서 사라지면 그 서버·DB 를 Qeploy 에서 볼 수도 끌 수도 없는데 과금은 계속되기 때문입니다. 함께 종료해 주지는 않습니다 — 되돌릴 수 없는 삭제를 한 번에 묶지 않으려는 것입니다. 확인 창을 열 때 `GET /deletion` 으로 목록을 받아, `deletable` 이 `false` 면 먼저 정리하게 안내하세요. 모양은 탈퇴(§2.7)와 같고, 나오는 `type` 은 셋뿐입니다.
+
+| `type` | 화면에 쓸 이름 | `label` | 정리 방법 |
+|---|---|---|---|
+| `SERVER` | EC2 서버 | 인스턴스 id | 인프라 탭의 서버 종료(`POST /api/v1/servers/{id}/terminate`) |
+| `DATABASE` | 데이터베이스 | `RDS MYSQL` 처럼 방식과 엔진 | 인프라 탭의 DB 삭제(`DELETE /api/v1/databases/{id}`) |
+| `DEPLOYMENT` | 진행 중인 배포 | 배포 제목 | 기다립니다. 끝나면 목록에서 빠집니다 |
+
+프론트 S3 도메인의 CloudFront 는 삭제가 함께 정리하므로 목록에 나오지 않습니다. 정리한 뒤에는 `GET /deletion` 을 다시 불러 목록을 갱신하세요(DB 만 읽습니다).
+
+**조회가 비었어도 `DELETE` 가 409 일 수 있습니다** — 확인 창을 띄운 사이 배포가 시작된 경우 등. 이때 본문의 `data` 가 `GET /deletion` 과 같은 모양입니다. `deleteMode=PROJECT_AND_REPOSITORY` 여도 409 면 GitHub 저장소는 지워지지 않았습니다(서버가 저장소를 지우기 전에 확인합니다).
+
+```json
+{
+  "status": 409,
+  "code": "PROJECT_DELETION_BLOCKED",
+  "message": "AWS 계정에 이 프로젝트로 만든 자원이 1개 남아 있어 삭제하지 않았습니다. 인프라 탭에서 서버·DB 를 종료하고 진행 중인 배포가 끝난 뒤 다시 삭제하세요.",
+  "data": {
+    "deletable": false,
+    "liveResources": [
+      { "type": "SERVER", "id": 3, "projectId": 11, "label": "i-0abc", "status": "RUNNING" }
+    ]
+  }
+}
+```
+
 ---
 
 ## 3. 공통 규약
@@ -140,7 +230,7 @@ function unwrapResponse(body: unknown): unknown {
 
 ### 3.3 에러 코드 카탈로그
 
-에러도 같은 envelope(단, `data` 없음)로 내려옵니다. `code`가 안정적인 판별자이고, `message`는 상황별 상세 문구(같은 `code`라도 메시지는 케이스마다 다를 수 있음)입니다.
+에러도 같은 envelope(단, `data` 없음 — `WITHDRAWAL_BLOCKED` · `PROJECT_DELETION_BLOCKED` · `PREVIEW_IN_USE` 만 예외로 `data` 가 있다)로 내려옵니다. `code`가 안정적인 판별자이고, `message`는 상황별 상세 문구(같은 `code`라도 메시지는 케이스마다 다를 수 있음)입니다.
 
 | HTTP | code | 의미 | 대표 발생 상황 |
 |---|---|---|---|
@@ -155,6 +245,9 @@ function unwrapResponse(body: unknown): unknown {
 | 404 | `NOT_FOUND` | 리소스 없음/소유권 불일치(존재 자체를 숨김) | 잘못된 ID, 다른 유저 소유 리소스 |
 | 405 | `METHOD_NOT_ALLOWED` | 지원하지 않는 HTTP 메서드 | 라우트는 있으나 메서드 불일치 |
 | 409 | `CONFLICT` | 상태 충돌(낙관적 락 경합, 이미 처리된 승인, 잘못된 상태 전이 등) | 동시 수정 경합(I45), 이미 결정된 Approval 재결정, FAILED가 아닌 배포 재시도, PENDING 승인이 남아있거나 attempt가 maxAttempts에 도달한 `/retry` 호출, `WAITING_RESULT_APPROVAL`이 아닌 태스크의 결과 승인 재개 시도, **RESULT 승인 approve 중 preview↔main GitHub merge 충돌/실패**(승인은 PENDING으로 롤백 유지 — 재시도 또는 거절 필요), **REPOSITORY_BINDING 승인 approve 중 저장소 생성/push 실패**(마찬가지로 PENDING 유지. 프리뷰 컨테이너가 이미 만료됐다면 재시도해도 실패하므로 거절로 정리), **`preview`와 병합 대상 브랜치에 공통 조상이 없거나 병합 대상 브랜치가 없음**(저장소 연결이 잘못된 상태 — 메시지에 저장소·브랜치 이름이 담기며, 재시도해도 같은 오류라 저장소 설정을 고쳐야 함) 등 |
+| 409 | `WITHDRAWAL_BLOCKED` | 사용자 AWS 에 자원이 남아 탈퇴하지 않음. **`data` 에 남은 자원 목록이 있다**(`{ withdrawable: false, liveResources: [...] }`) | `DELETE /users/me` — 아무것도 지워지지 않았다. 목록으로 정리 방법을 안내한다(§2.7, #613) |
+| 409 | `PROJECT_DELETION_BLOCKED` | 이 프로젝트로 만든 서버·DB 가 사용자 AWS 에 살아 있거나 배포가 진행 중이라 지우지 않음. **`data` 에 남은 자원 목록이 있다**(`{ deletable: false, liveResources: [...] }`) | `DELETE /projects/{id}` — 아무것도 지워지지 않았다(GitHub 저장소도 그대로). 목록으로 정리 방법을 안내한다(§2.8, #595) |
+| 409 | `DEVICE_SHARE_FEEDBACK_INVALID_TRANSITION` | 짚기 피드백을 지금 상태에서 그렇게 바꿀 수 없음(예: 받기 전인데 고침) 또는 그 사이 다른 곳에서 바뀜 | `PATCH`·`POST …/fixed` on `/device-share-feedback/{id}` — 목록을 다시 읽는다(#681) |
 | 500 | `INTERNAL_SERVER_ERROR` | 예기치 못한 서버 오류 | 미처리 예외 |
 
 **409(`CONFLICT`) 복구 패턴(공용)**: `Project`·`ProjectCloudConnectionSetting` 등 낙관적 락(`@Version`)이 걸린 리소스를 동시에 수정하면 409가 반환됩니다. FE는 최신 상태를 재조회(`GET`)한 뒤 사용자에게 재시도를 안내하세요(자동 재적용 없음 — 사용자가 마지막으로 본 화면 기준의 의도가 이미 낡았을 수 있으므로).
@@ -224,7 +317,7 @@ GET /api/v1/agent/tasks/{taskId}
 ```
 GET /api/v1/agent/tasks/{taskId}/events?afterEventId={마지막으로 받은 ID}
 ```
-`type`은 `CREATED | WAITING_APPROVAL | QUEUED | STARTED | RETRY_QUEUED | LEASE_RECOVERED | RECOVERY_EXHAUSTED | WAITING_RESULT_APPROVAL | RESULT_APPROVED | RESULT_DECLINED | WAITING_INPUT | INPUT_RECEIVED | COMPLETED | FAILED | CANCELLED` 중 하나입니다. 매번 전체를 다시 받지 않고 `eventId`만 이어서 조회할 수 있습니다. `WAITING_RESULT_APPROVAL`은 결과/저장소 연결 승인 대기 진입, `RESULT_APPROVED`는 그 승인 완료 후 재개 이벤트입니다. `RESULT_DECLINED`는 **결정이 거절/불가였지만 task는 계속 진행되는** 경우입니다. 세 자리에서 나옵니다 — ⑴ 저장소 연결 승인 거절(§3.5③), ⑵ 저장소 연결 승인을 승인했지만 프리뷰가 이미 만료된 경우, ⑶ **저장소 연결 승인이 결정되지 않은 채 프리뷰가 회수되거나 오래 방치돼 서버가 정리한 경우**(#401). 세 경우 모두 승인 카드는 닫히고 **task는 취소되지 않습니다** — CODE 작업은 이미 성공했고 저장소에 남길지만 묻던 것이기 때문입니다. RESULT 승인 거절(§3.5②)은 task가 취소되므로 별도 타입 없이 기존 `CANCELLED`로 기록됩니다(계획 승인 거절과 동일 시맨틱).
+`type`은 `CREATED | WAITING_APPROVAL | QUEUED | STARTED | RETRY_QUEUED | LEASE_RECOVERED | RECOVERY_EXHAUSTED | WAITING_RESULT_APPROVAL | RESULT_APPROVED | RESULT_DECLINED | WAITING_INPUT | INPUT_RECEIVED | COMPLETED | FAILED | CANCELLED` 중 하나입니다. 여기에 스텝 진행(`STEP_STARTED | STEP_COMPLETED`)과, **코딩 에이전트(Claude Code·Codex)가 도는 동안 한 일**(#600)이 더해집니다 — `CODING_READ | CODING_EDIT | CODING_DELETE | CODING_COMMAND | CODING_SEARCH | CODING_MESSAGE`(실행당 60줄, 넘으면 `CODING_MORE` 한 번), 끝난 뒤 프리뷰를 다시 띄우는 동안 `PREVIEW_STARTING`. 한 일 이벤트는 `status: RUNNING` 이고 지금 단계의 `stepIndex`·`stepTotal`·`agentType`(`CODE`)을 그대로 달며, `message` 는 `"파일 고치기 · styles.css"`·`"명령 실행 · npm run build"`·`"에이전트: 버튼 규칙을 찾아 보겠습니다."`·`"파일 지우기 · src/old.css"`(Codex 만 따로 알린다) 처럼 화면에 그대로 쓰는 한 줄입니다(대상 160자 이내, 비밀 가림). 지금 타임라인은 글이 있는 이벤트를 모두 그리므로 따로 고치지 않아도 보입니다. 모르는 type 은 무시하세요. 매번 전체를 다시 받지 않고 `eventId`만 이어서 조회할 수 있습니다. `WAITING_RESULT_APPROVAL`은 결과/저장소 연결 승인 대기 진입, `RESULT_APPROVED`는 그 승인 완료 후 재개 이벤트입니다. `RESULT_DECLINED`는 **결정이 거절/불가였지만 task는 계속 진행되는** 경우입니다. 세 자리에서 나옵니다 — ⑴ 저장소 연결 승인 거절(§3.5③), ⑵ 저장소 연결 승인을 승인했지만 프리뷰가 이미 만료된 경우, ⑶ **저장소 연결 승인이 결정되지 않은 채 프리뷰가 회수되거나 오래 방치돼 서버가 정리한 경우**(#401). 세 경우 모두 승인 카드는 닫히고 **task는 취소되지 않습니다** — CODE 작업은 이미 성공했고 저장소에 남길지만 묻던 것이기 때문입니다. RESULT 승인 거절(§3.5②)은 task가 취소되므로 별도 타입 없이 기존 `CANCELLED`로 기록됩니다(계획 승인 거절과 동일 시맨틱).
 
 **SSE(실시간)**
 ```
@@ -265,11 +358,13 @@ Accept: text/event-stream
 | POST | `/api/v1/auth/refresh` | Access Token 재발급(rotation) | `{ refreshToken }` | `{ accessToken, refreshToken, githubAppInstalled }` | 401(`INVALID_TOKEN`/`EXPIRED_REFRESH_TOKEN`/`REVOKED_REFRESH_TOKEN`) |
 | DELETE | `/api/v1/auth/logout` | 로그아웃(현재 accessToken 블랙리스트 + 전체 refreshToken 폐기) | Bearer 필요 | 없음(`ApiResponse<Void>`) | 401 |
 
-### 4.2 User — `com.example.dvely.user.presentation` (1)
+### 4.2 User — `com.example.dvely.user.presentation` (1) + `com.example.dvely.withdrawal.presentation` (2)
 
 | 메서드 | 경로 | 용도 | 응답(핵심 필드) |
 |---|---|---|---|
 | GET | `/api/v1/users/me` | 현재 로그인 유저 프로필 + GitHub App 연동 상태 | `{ id, username, avatarUrl, githubAppInstalled, githubAppTokenLinked, githubAppTokenExpired, githubAppReauthorizationRequired, githubAppAccessTokenExpiresAt, githubAppRefreshTokenExpiresAt }` (재인증 UI는 `githubAppReauthorizationRequired`로만 판단 — §2.6) |
+| GET | `/api/v1/users/me/withdrawal` | 탈퇴를 막는 자원이 있는지(탈퇴 화면을 열 때) | `{ withdrawable, liveResources: [{ type, id, projectId, label, status }] }` (§2.7) |
+| DELETE | `/api/v1/users/me` | 회원 탈퇴. 브라우저 로그인 전용(PAT 403) | 없음. 409 `WITHDRAWAL_BLOCKED` 면 `data` 에 남은 자원 목록 (§2.7) |
 
 ### 4.3 Project — `com.example.dvely.project.presentation` (+ Approval, Change) (24 + 4 + 3 = 31)
 
@@ -284,7 +379,8 @@ Accept: text/event-stream
 | GET | `/api/v1/projects` | 내 프로젝트 목록(최신 수정순) | - | `[{ projectId, name, deployStatus, currentUrl, updatedAt, updatedAtRelativeText, startMode, templateType }]` — `startMode`·`templateType` 는 상세와 같은 값(템플릿 없으면 `templateType` null) | - |
 | GET | `/api/v1/projects/{id}` | 프로젝트 상세(메타데이터) | - | `{ projectId, name, status, startMode, templateType, draftMode, createdAt, updatedAt }` (`templateType`은 콘텐츠 템플릿 — 프레임워크가 아님, §5.1) | 404 |
 | PATCH | `/api/v1/projects/{id}` | 프로젝트명 수정(현재 name만 수정 가능) | `{ name }` | `ProjectDetailResponse` (위와 동일 shape) | 400, 404 |
-| DELETE | `/api/v1/projects/{id}` | 프로젝트 삭제 | query: `deleteMode`(`PROJECT_ONLY` 기본값 \| `PROJECT_AND_REPOSITORY`) | 204 | 404, 409(락 경합) |
+| GET | `/api/v1/projects/{id}/deletion` | 삭제 가능 여부(삭제를 막는 AWS 자원 목록, §2.8) | - | `{ deletable, liveResources: [{ type, id, projectId, label, status }] }` | 404 |
+| DELETE | `/api/v1/projects/{id}` | 프로젝트 삭제 | query: `deleteMode`(`PROJECT_ONLY` 기본값 \| `PROJECT_AND_REPOSITORY`) | 204 | 404, 409(락 경합), 409 `PROJECT_DELETION_BLOCKED`(AWS 자원이 남음 — `data` 에 목록, §2.8) |
 | GET | `/api/v1/projects/{id}/overview` | 개요(도메인/배포/커밋/저장소·클라우드 상태/운영조치) | - | `{ currentUrl, deployStatus, currentVersion, repositoryVersion, latestCommit, repositoryHealth, domainSummary, cloudSummary, operationActions[] }` | 404 |
 | GET | `/api/v1/projects/{id}/activity-logs` | 활동 로그(Deployment/Change/Approval/Domain 통합) | - | `[{ type, message, occurredAt }]` — `type`은 고정 목록이 아니다(아래 참고) | - |
 
@@ -336,7 +432,7 @@ Accept: text/event-stream
 | POST | `/api/v1/trash/conversations/{id}/restore` | 휴지통 대화 복구(7일 경과 시 불가) | - | `ConversationResponse` | 404, 409(7일 경과) |
 | DELETE | `/api/v1/trash/conversations/{id}` | 휴지통 대화 영구 삭제 | - | 204 | 404 |
 | GET | `/api/v1/conversations/{id}/messages` | 대화 메시지 목록(생성순) | - | `[MessageResponse]` | 404 |
-| POST | `/api/v1/conversations/{id}/messages` | 메시지 저장 + Decision Agent 동기 판단(승인 정책에 따라 Agent task 큐잉) | `{ content, aiProvider }` — **`aiProvider` 필수**(#364) | 201 `{ messageId, conversationId, role, content, tokenCount, createdAt, taskId }`(`taskId`는 판단 성공 시에만 채워짐) | 400, 404 |
+| POST | `/api/v1/conversations/{id}/messages` | 메시지 저장 + Decision Agent 동기 판단(승인 정책에 따라 Agent task 큐잉) | `{ content, aiProvider, pins? }` — **`aiProvider` 필수**(#364). `pins` 는 프리뷰에서 짚은 곳 5개까지(#575, 아래) | 201 `{ messageId, conversationId, role, content, tokenCount, createdAt, taskId, kind, pins }`(`taskId`는 판단 성공 시에만 채워짐, `pins` 는 칩 `[{position, label}]`) | 400, 404 |
 
 ### 4.5 Agent — `com.example.dvely.agent.presentation` (8)
 
@@ -377,6 +473,11 @@ Accept: text/event-stream
 
 FE 가 실제로 바뀌어야 하는 것은 세 가지입니다.
 
+- **프리뷰에서 짚기(#575, Dvely_FE #211).** 프리뷰 iframe 문서에는 짚기 브리지가 들어 있습니다(설계 `docs/device-preview-share-design.md` §16).
+  - iframe 에 `postMessage({qeploy:'pin', v:1, type:'hello'}, '*')` 를 보내 `{qeploy:'pin', v:1, type:'ready', caps}` 가 오면 짚을 수 있습니다. 1.5초 안에 안 오면 짚기 버튼을 끕니다.
+  - `hover {x, y}` → `hit {x, y, bounds?}`(테두리 그리기), `probe {id:'p1', x, y}` · `probe {id, rect:{x,y,w,h}}` · `probe {id, screen:true}` → `result {id, result}`, `scroll {dx, dy}`. 좌표는 iframe 뷰포트에 대한 0~1 비율입니다.
+  - 받는 쪽은 `event.source === iframe.contentWindow` 이고 `data.qeploy === 'pin'` 인 것만 받습니다(origin 은 `"null"`). iframe 에 `sandbox` 속성은 달지 않습니다(쿠키가 빠져 401).
+  - 보낼 때 `pins: [{result, scope, peers?}]`(`result` 는 받은 그대로, `scope` 는 고른 사다리 칸, `peers` 는 고른 칸에 `peers` 가 있을 때 "같은 것 모두"). 웹 결과에는 문장 칸(`kind: "text"`)이 요소 칸 앞에 올 수 있고 그때 `defaultScope` 는 1 이다(#694 PR-6). 형식이 틀리거나 6개 이상이면 400 이고 아무것도 저장되지 않으니 입력창을 지우지 않습니다.
 - **`aiProvider` 를 생략할 수 없습니다.** `POST /conversations/{id}/messages` 에서도 필수가 됐습니다(예전에는 생략 시 서버 기본 제공자로 실행). 비워 보내면 **400** 입니다. `POST /agent/decision` 은 원래부터 필수였습니다.
 - **`GET /agent/ai-providers` 의 의미가 바뀌었습니다.** 이제 "배포가 키를 가진 제공자"가 아니라 **"이 사용자가 키를 등록한 제공자"** 목록입니다. 키를 하나도 등록하지 않았으면 **빈 배열**이 옵니다 — 그 상태에서는 입력을 잠그고 키 등록(`/api/v1/ai-credentials`)으로 보내면 됩니다.
 - **키가 없으면 `AI_CREDENTIAL_NOT_REGISTERED`(400)** 입니다. 코딩 에이전트뿐 아니라 **모든 AI 실행 경로**(계획·채팅·코드 생성)가 이 코드를 낼 수 있습니다. `message` 에 어느 벤더 키가 없는지 담기므로 그대로 안내해도 됩니다.
@@ -415,14 +516,16 @@ FE 가 실제로 바뀌어야 하는 것은 세 가지입니다.
 
 비동기 실행(CODE/CHAT 단계) 중 같은 실패가 발생하면 태스크는 `FAILED`가 되고 **동일한 문장이 어시스턴트 채팅 메시지로** 저장됩니다. 이 경우는 build 실패가 아니므로 자동 재시도를 하지 않으며 `retryable`도 `false`입니다.
 
-#### 사용자별 동시 실행 상한 (#509)
+#### 동시 실행 상한 — 사용자별(#509)·서버 전체(#624)
 
 한 사용자가 동시에 돌릴 수 있는 작업과 띄워 둘 수 있는 프리뷰에 상한이 있습니다(기본: 작업 2, 프리뷰 3). 넘으면 429 로 옵니다. `AI_PROVIDER_RATE_LIMITED` 와 달리 **시간이 지나서 풀리는 것이 아니라** 진행 중인 것이 끝나거나 닫혀야 풀리므로, 자동 재시도 대신 `message` 를 그대로 보여 주세요(지금 수·상한·다음 행동이 들어 있습니다).
 
 | code | HTTP | 나오는 곳 | FE 처리 |
 |---|---|---|---|
 | `ACTIVE_RUN_LIMIT_EXCEEDED` | 429 | `POST /conversations/{id}/messages`, `POST /agent/tasks`, 도메인 연결·해제, `POST /agent/tasks/{taskId}/retry`, `POST /approvals/{id}/approve`(계획 승인이 작업을 시작시킬 때), `POST /agent/tasks/{taskId}/input` | `message` 표시. 아무것도 반영되지 않았다 — 메시지 전송이면 **메시지가 저장되지 않았으므로** 입력창을 지우지 않고, 승인이면 카드가 PENDING 그대로라 나중에 다시 누르면 되고, 되묻기 답이면 폼을 닫지 않는다 |
-| `PREVIEW_LIMIT_EXCEEDED` | 429 | `POST /projects/{id}/preview-session` | `message` 표시. 열린 프리뷰를 닫을 수 있게 안내(`DELETE /preview-sessions/{id}`) |
+| `PREVIEW_LIMIT_EXCEEDED` | 429 | `POST /projects/{id}/preview-session` | `message` 표시. 열린 프리뷰를 닫을 수 있게 안내 — `GET /preview-sessions`(#651)로 내 프리뷰와 `closable` 을 보여 주고 `DELETE /preview-sessions/{id}` 로 닫는다 |
+| `PREVIEW_CAPACITY_EXCEEDED` | 429 | `POST /projects/{id}/preview-session` | **서버 전체** 프리뷰 자리가 찼다(#624). 이 사용자가 아무것도 띄우지 않았어도 온다 — 위 행의 "프리뷰를 닫으라" 안내를 붙이지 말고 `message` 만 표시. 잠시 뒤 다시 시도하면 된다(다른 사용자의 프리뷰가 닫히면 풀린다). 아무것도 반영되지 않았다 |
+| `PREVIEW_IN_USE` | 409 | `DELETE /preview-sessions/{id}`, `POST /projects/{id}/preview-session?force=true`, `DELETE /agent/session` | 진행 중이거나 결정을 기다리는 작업이 쓰는 프리뷰라 **아무것도 닫지 않았다**(#650). `message` 를 그대로 보이고(결과 승인 대기면 "결과 승인을 먼저 결정해 주세요"), `data.blocked[]`(`sessionId`·`projectId`·`taskId`·`taskStatus`)로 어느 작업인지 보여 준다. 결과 승인 카드로 보내거나 작업 취소를 안내 |
 
 - 승인·되묻기를 기다리는 작업은 "진행 중"으로 세지 않습니다. 작업 상한은 `PENDING`·`QUEUED`·`RETRY_WAIT`·`RUNNING` 만 셉니다. 대신 기다리던 작업을 다시 돌리는 순간(계획 승인, 되묻기 답, 재시도)에 상한을 봅니다. 결과 승인·저장소 연결 승인은 상한을 보지 않습니다.
 - 프리뷰는 자리가 없으면 서버가 먼저 **끝난 작업의 프리뷰**를 오래 안 본 순서로 닫습니다(`EXPIRED`). 그래서 대개는 거절 없이 새로 뜨고, 대신 오래된 작업 결과 프리뷰가 닫혀 있을 수 있습니다. 닫힌 프리뷰는 TTL 로 만료된 것과 똑같이 보입니다(닫힌 이유는 따로 내려가지 않습니다):
@@ -431,6 +534,7 @@ FE 가 실제로 바뀌어야 하는 것은 세 가지입니다.
   - 이미 떠 있던 iframe 은 다음 문서 요청부터 게이트웨이 **404**
   - `GET /projects/{id}/preview-session` 은 닫힌 세션을 고르지 않는다(남은 세션이 있으면 그것, 없으면 204)
 - CODE 단계가 프리뷰 상한에 걸리면 위 AI 제공자 오류와 같은 방식입니다: 태스크가 `FAILED` 가 되고 같은 문장이 `TASK_FAILED` 어시스턴트 메시지로 남습니다.
+- **서버 전체 상한(#624)** — 사용자별 상한과 별도로 서버 전체의 프리뷰 수(기본 4)와 동시에 도는 코딩 에이전트(`CLAUDE_CODE`·`CODEX`, 기본 2) 수에 상한이 있습니다. 서버가 찼으면 끝난 작업의 프리뷰를 사용자와 상관없이 오래 안 본 순서로 닫아 자리를 만들고, 그래도 없을 때만 거절합니다. 프리뷰 띄우기는 `429 PREVIEW_CAPACITY_EXCEEDED`, CODE 단계는 위와 같이 `FAILED` + `TASK_FAILED` 로 옵니다. 코딩 에이전트 자리가 없을 때도 CODE 단계 실패로만 옵니다("변경은 반영하지 않았습니다. 잠시 뒤 다시 시도해주세요.") — `retryable` 이면 재시도 버튼으로 다시 돌리면 됩니다.
 
 ### 4.6 Deployment — `com.example.dvely.deployment.presentation` (10)
 
@@ -438,7 +542,7 @@ FE 가 실제로 바뀌어야 하는 것은 세 가지입니다.
 |---|---|---|---|---|---|
 | POST | `/api/v1/projects/{id}/deployments` | GitHub Pages 배포 요청(영속 Job, 즉시 PENDING) | `{ deployTargetType(LATEST\|VERSION), versionName? }` | 202 `{ deploymentId, projectId, deployTargetType, versionName, status, pagesUrl, createdAt }` | 400 |
 | GET | `/api/v1/deployments/{id}` | 배포 상태 조회(진행 중이면 GitHub Actions 실시간 buildStatus 포함) | - | `{ historyId, projectId, deployTargetType, versionLabel, deployedUrl, status(PENDING\|IN_PROGRESS\|LIVE\|FAILED), buildStatus, buildConclusion, triggeredAt, updatedAt }` | 404 |
-| GET | `/api/v1/projects/{id}/deployments` | 배포 이력 목록(전체, 최신순) | - | `[{ historyId, projectId, deployTargetType, versionLabel, deployedUrl, status, triggeredAt, updatedAt, retriedFromHistoryId }]` | - |
+| GET | `/api/v1/projects/{id}/deployments` | 배포 이력 목록(최신순, 한 번에 최대 200건 — #625) | query: `limit`(기본·최대 200), `after`(이전 응답의 `X-Qeploy-Next-Cursor`) | `[{ historyId, projectId, deployTargetType, versionLabel, deployedUrl, status, triggeredAt, updatedAt, retriedFromHistoryId }]` | - |
 | GET | `/api/v1/projects/{id}/versions` | merge 커밋 기준 버전 목록 | - | `[{ versionId, versionName, commitSha, title, deployStatus, mergedAt }]` | - |
 | GET | `/api/v1/projects/{id}/deployment-candidates` | 재배포/롤백 가능한 성공(LIVE·PREVIEW_READY) 버전만 | - | `[{ versionId, versionName, commitSha, title, deployStatus, deployedUrl, deployedAt }]` | - |
 | GET | `/api/v1/deployments/{id}/logs` | GitHub Actions 빌드 로그(Job/Step 상태 + 전체 로그 텍스트) | - | `{ historyId, workflowRunId, jobs[{ jobId, name, status, conclusion, steps[] }], logText }` | 404 |
@@ -499,17 +603,34 @@ FE 가 실제로 바뀌어야 하는 것은 세 가지입니다.
 
 `CloudConnectionStatus` 전체 값: `VALIDATED · VERIFYING · CHECKING · CONNECTED · PERMISSION_MISSING · BILLING_DISABLED · REGION_UNSUPPORTED · INVALID_CREDENTIAL · UNKNOWN_ERROR`.
 
-### 4.10 Preview — `com.example.dvely.preview.presentation` (7개 논리 엔드포인트, 프록시가 경로 패턴 2개를 가져 Swagger에는 8개로 집계)
+### 4.10 Preview — `com.example.dvely.preview.presentation` (8개 논리 엔드포인트, 프록시가 경로 패턴 2개를 가져 Swagger에는 9개로 집계)
 
 | 메서드 | 경로 | 용도 | 인증 | 응답 |
 |---|---|---|---|---|
 | GET | `/api/v1/projects/{projectId}/preview-session` | **프로젝트의 현재 프리뷰 조회(진입 시 호출)** | Bearer | 200 `ProjectPreviewSession` / **204**(띄워진 프리뷰 없음) / 404(프로젝트 없음) |
-| POST | `/api/v1/projects/{projectId}/preview-session` | **프리뷰 띄우기(버튼)** — preview 브랜치 현재 상태를 clone→빌드→서빙 | Bearer | 200(이미 떠 있는 세션에 붙음) / **202**(준비 시작·진행 중) / 409(저장소 미연결) / **503**(서버의 Docker 실행 환경 문제 — 재시도가 아니라 운영자 조치 필요) / 404 |
+| POST | `/api/v1/projects/{projectId}/preview-session` | **프리뷰 띄우기(버튼)** — preview 브랜치 현재 상태를 clone→빌드→서빙 | Bearer | 200(이미 떠 있는 세션에 붙음) / **202**(준비 시작·진행 중) / 409(저장소 미연결, 또는 `?force=true` 인데 작업이 쓰는 프리뷰가 있어 `PREVIEW_IN_USE`) / **503**(서버의 Docker 실행 환경 문제 — 재시도가 아니라 운영자 조치 필요) / 404 |
 | GET | `/api/v1/previews/{sessionId}/{accessToken}/**` | Docker 프리뷰 컨테이너로 리버스 프록시(HTML/JS/CSS 등 원본 그대로) | URL 내장 토큰 + **소유권 쿠키** | 프리뷰 앱 응답 그대로(`@RawApiResponse`) + CSP `sandbox` 헤더. 세션 없음/토큰 불일치 404, **쿠키 없음/불일치 401** |
+| GET | `/api/v1/preview-sessions` | **내 프리뷰 목록**(#651) — 살아 있는 것(ACTIVE·PROVISIONING)을 오래 안 본 순으로. 상한(`PREVIEW_LIMIT_EXCEEDED`)에 걸렸을 때 무엇을 닫을지 고르는 화면용 | Bearer · PAT(READ) | `{ maxLivePreviews, items[{ sessionId, status, projectId, projectName, taskId, taskStatus, closable, closeBlockedReason, lastAccessedAt, expiresAt, createdAt }] }` — 아래 "내 프리뷰 목록" |
 | POST | `/api/v1/preview-sessions/{sessionId}/access` | **프리뷰 열람 권한 발급(iframe 표시 전 필수)** | Bearer | `{ sessionId, previewUrl, expiresAt }` + 소유권 쿠키(`Set-Cookie`). 404(없음/타 유저), 409(종료·준비 중) |
-| DELETE | `/api/v1/preview-sessions/{sessionId}` | 세션 종료 + 컨테이너 정리 | Bearer | 204(404: 없음/타 유저 소유) |
+| DELETE | `/api/v1/preview-sessions/{sessionId}` | 세션 종료 + 컨테이너 정리 | Bearer | 204(404: 없음/타 유저 소유). **409 `PREVIEW_IN_USE`**: 진행 중이거나 결정(결과 승인 등)을 기다리는 작업의 프리뷰라 닫지 않음 — 아래 "프리뷰 닫기" |
 | GET | `/api/v1/preview-sessions/{sessionId}/status` | 컨테이너 실행 여부·리소스 사용량 조회(p95 ~1.5초 — 폴링은 5초 이상 권장) | Bearer | `{ sessionId, projectId, taskId, sessionStatus(ACTIVE\|PROVISIONING\|CLOSED\|EXPIRED\|FAILED), containerRunning, oomKilled, exitCode, startedAt, expiresAt, resources{ memoryUsageBytes, memoryLimitBytes, memoryUsagePercent, cpuPercent } }`(resources는 미실행/조회 3초 초과 시 null) |
 | GET | `/api/v1/preview-sessions/{sessionId}/logs` | 컨테이너 stdout/stderr 텍스트 조회(영속화 안 됨) | Bearer | `{ sessionId, containerRunning, logText }`(query: `tail`(기본 200, [1,2000] 클램프), `sinceSeconds`) |
+
+**내 프리뷰 목록(#651).** `GET /api/v1/preview-sessions` 는 내 살아 있는 프리뷰를 오래 안 본 순(상한 회수가 고르는 순서)으로 줍니다. 화면을 열 때와 429 `PREVIEW_LIMIT_EXCEEDED` 를 받았을 때 부르고, 폴링한다면 10초 이상 간격으로 합니다.
+- `maxLivePreviews` 는 사용자 상한입니다(서버 전체 수는 내려가지 않습니다). `items.length` 와 비교해 "3개 중 3개" 처럼 보여 주면 됩니다
+- `taskId` 가 null 이면 작업 없이 띄운 프로젝트 프리뷰, `taskStatus` 는 프로젝트 프리뷰이거나 작업 기록이 없으면 null 입니다. `projectName` 은 프로젝트를 찾지 못하면 null 이지만 항목은 그대로 있습니다(닫을 수 있어야 하므로)
+- `closable` 은 `DELETE /preview-sessions/{id}` 와 **같은 규칙**입니다. 버튼 잠금에 그대로 쓰세요. 닫을 수 없으면 `closeBlockedReason` 이 작업 상태 이름(`WAITING_RESULT_APPROVAL` → "결과 승인을 먼저 결정해 주세요", 그 밖 → "작업이 끝나거나 취소한 뒤")이거나, 준비 중이면 `PROVISIONING` 입니다
+- `taskStatus` 가 `FAILED` 면 닫을 수 있지만, 그 작업의 재시도가 처음부터 시작된다고 경고해 주세요
+- 열 주소는 없습니다. 열려면 `POST /preview-sessions/{id}/access`. 서버가 Docker 를 조회하지 않으므로 컨테이너가 막 사라진 항목이 잠깐 보일 수 있고, 닫아도 해가 없습니다
+
+**프리뷰 닫기(#650).** 작업 프리뷰의 작업물은 컨테이너 안에만 있어서, 서버가 작업 상태를 보고 닫을지 정합니다. 끝난 작업(`DONE`·`CANCELLED`)·실패한 작업(`FAILED`)·프로젝트 프리뷰는 닫히고, 그 밖의 상태(진행 중, 승인·입력·결과 승인 대기)는 **409 `PREVIEW_IN_USE`** 입니다. 실패한 작업의 프리뷰를 닫으면 그 작업의 재시도가 처음부터 시작되니, 닫기 전에 경고하는 것이 좋습니다. FE 에서 버튼을 미리 잠가도(Dvely_FE#184) 상태 조회 주기만큼 늦을 수 있으므로 409 를 받을 자리를 남겨 두세요.
+
+```json
+// 409
+{ "status": 409, "code": "PREVIEW_IN_USE",
+  "message": "진행 중이거나 결정을 기다리는 작업이 쓰는 프리뷰라 닫을 수 없습니다. 결과 승인을 먼저 결정해 주세요.",
+  "data": { "blocked": [ { "sessionId": "…", "projectId": 12, "taskId": "…", "taskStatus": "WAITING_RESULT_APPROVAL" } ] } }
+```
 
 `ProjectPreviewSession` = `{ sessionId, projectId, taskId, status(ACTIVE|PROVISIONING|FAILED), expiresAt, failureReason }`
 — `taskId`가 `null`이면 프로젝트 단위로 띄운 "현재 상태" 프리뷰, 값이 있으면 그 Agent 작업이 만든 프리뷰입니다.
@@ -584,6 +705,8 @@ setIframeSrc(previewUrl);   // ← 반드시 이 응답의 previewUrl 을 사용
 
 세션 행은 남아 있는데 컨테이너만 사라진 경우(데몬 재시작 등), 조회 API가 그 세션을 정리하고 204로 응답합니다 — 죽은 URL이 iframe에 걸리는 일은 없습니다. 요청이 겹쳐도(버튼 더블클릭) 프로젝트당 컨테이너는 하나만 남습니다.
 
+컨테이너는 살아 있는데 그 안의 앱만 죽은 경우 게이트웨이는 502 를 주고, 일시 실패가 아니면 세션을 정리해 다음 조회가 204 가 됩니다. **단, 작업이 끝나지 않은(`DONE`·`CANCELLED` 가 아닌) 작업 세션은 정리하지 않습니다(#678).** 작업물이 그 컨테이너에만 있어서입니다(결과 승인을 기다리는 작업이면 승인·거절이 그 작업물을 씁니다). 이 동안 iframe 은 계속 502 를 받습니다. 작업이 끝나면 다음 요청에서 정리됩니다.
+
 ### 4.11 Webhook — `com.example.dvely.webhook.presentation` (1)
 
 | 메서드 | 경로 | 용도 |
@@ -621,7 +744,43 @@ POST /api/v1/api-tokens
 
 `WRITE` 가 짧은 이유는 유출됐을 때 할 수 있는 일이 다르기 때문이다 — 배포하고 환경변수를 바꾸고 도메인을 붙인다. 범위를 벗어나면 **400** 이고 메시지에 스코프가 들어 있으니 그대로 보여주면 된다. 발급 UI 의 만료일 입력은 선택한 스코프에 따라 상한을 바꿔야 한다.
 
-**`WRITE` 도 모든 쓰기가 아니다(#453).** PAT 로 통과하는 쓰기는 배포 생성·재시도, 환경변수 추가·수정, 도메인 추가 다섯 개뿐이고, 승인·토큰 발급/폐기·AI 키·클라우드 연결·삭제 등 나머지는 403 이다. 브라우저 로그인(JWT)은 영향이 없다. 발급 UI 에서 `WRITE` 를 설명할 때 "모든 작업" 처럼 쓰지 말 것.
+**`WRITE` 도 모든 쓰기가 아니다(#453).** PAT 로 통과하는 쓰기는 배포 생성·재시도, 환경변수 추가·수정, 도메인 추가, 내 기기 공유 만들기·끝내기, 짚기 피드백 고침 표시 여덟 개뿐이고, 승인·토큰 발급/폐기·AI 키·클라우드 연결·회원 탈퇴·삭제 등 나머지는 403 이다. 브라우저 로그인(JWT)은 영향이 없다. 발급 UI 에서 `WRITE` 를 설명할 때 "모든 작업" 처럼 쓰지 말 것.
+
+### 4.14 DeviceShare — `com.example.dvely.deviceshare.presentation` (3 + 짚기 피드백 7)
+
+내 기기 프리뷰 공유(#652·#656·#662). 내 기기의 앱 화면을 링크로 공유하고, 보는 사람이 조작권을 받아 제어한다. CLI(`qeploy share web <url>`, `share android`, `share ios`)가 만들고 뷰어 페이지도 서버가 공유 오리진(`<토큰>.share.qeploy.com/__qeploy/view`)에서 내보낸다. **FE 는 지금 링크 목록·끝내기 화면만 붙이면 된다**(Dvely_FE 별도 이슈).
+
+| 메서드 | 경로 | 용도 |
+|---|---|---|
+| POST | `/api/v1/device-shares` | 공유 만들기 `{kind, targetLabel, ttlMinutes?}`(kind 는 `"WEB"`·`"ANDROID"`·`"IOS"`) → `201 {shareId, viewUrl, controlUrl, tunnelUrl, expiresAt}`. 평문은 이 응답에만 |
+| GET | `/api/v1/device-shares` | 내 공유 최근 50개 `{shareId, kind, targetLabel, tokenPrefix, status, deviceConnected, viewers, expiresAt, revokedAt, lastViewedAt, createdAt}` |
+| DELETE | `/api/v1/device-shares/{shareId}` | 끝내기 → `204`. 연결된 기기·보는 사람이 바로 끊긴다 |
+
+- `status` 는 `ACTIVE`·`EXPIRED`·`REVOKED`. 사용자당 살아 있는 링크 5개, 넘으면 `429 DEVICE_SHARE_LIMIT_EXCEEDED`(메시지 그대로 표시).
+- `kind` 는 `WEB`(웹 앱, `targetLabel` 은 주소)·`ANDROID`(에뮬레이터, `targetLabel` 은 `<기기 이름> · <패키지>`)·`IOS`(시뮬레이터, `<시뮬레이터 이름> · <번들 ID>`). 목록에서 종류별 아이콘 정도로 나누면 된다.
+- `controlUrl` 은 주인 전용(열면 바로 조작). 화면에 보여 줄 때도 "남에게 주지 마세요" 를 붙인다. 목록 응답에는 링크가 다시 나오지 않는다(해시만 저장).
+
+#### 짚기 피드백 (#681, Dvely_FE #210)
+
+보는 사람이 공유 화면의 한 지점을 짚어 남긴 피드백. 짚기·보내기·확인은 서버의 뷰어 페이지가 한다. **FE 는 주인 쪽 목록·상세·받기/무시·고침 표시·프롬프트 복사를 붙인다.** 모양은 `api.md` §20.6.
+
+| 메서드 | 경로 | 용도 |
+|---|---|---|
+| GET | `/api/v1/device-shares/{shareId}/feedback` | 공유 하나의 피드백 최근 100개 `[{feedbackId, shareId, kind, status, authorRole, authorName, screenLabel, label, component, body, createdAt, updatedAt}]` |
+| GET | `/api/v1/device-share-feedback?status=NEW,ACCEPTED&limit=20` | 내 모든 공유의 피드백(기본 `ACCEPTED`, 최대 50) |
+| GET | `/api/v1/device-share-feedback/{feedbackId}` | 상세 `{feedback, element, notes, hasCrop, hasScreen}` |
+| GET | `/api/v1/device-share-feedback/{feedbackId}/prompt` | `{markdown}` — "프롬프트로 복사" 는 이 값을 그대로 복사한다 |
+| GET | `/api/v1/device-share-feedback/{feedbackId}/image?kind=crop` | `image/jpeg` 바이트(envelope 없음). 인증 헤더가 필요해 `<img src>` 로는 안 된다 — `fetch` → blob URL. `kind=screen` 은 화면 전체. 없으면 404 |
+| PATCH | `/api/v1/device-share-feedback/{feedbackId}` | `{status: "ACCEPTED" \| "DISMISSED" \| "CONFIRMED"}` → 상세 |
+| POST | `/api/v1/device-share-feedback/{feedbackId}/fixed` | `{note?}`(300자) → 상세. 고쳤다고 표시, 메모는 짚은 사람에게 보인다 |
+
+- `status`: `NEW`(받기 전, 강조) · `ACCEPTED`(받음) · `DISMISSED`(무시함) · `FIXED`(고침) · `CONFIRMED`(확인됨). 버튼은 `NEW` → 받기·무시, `DISMISSED` → 받기, `ACCEPTED` → 고침 표시·무시, `FIXED` → 확인·다시 받기(`ACCEPTED`).
+- **받기 전 글은 에이전트에게 나가지 않는다.** 받기를 누르는 것이 "이 글을 에이전트에게 넘겨도 된다" 는 뜻이라고 화면에 적는다. `body` 는 손님이 쓴 글이라 텍스트로만 그린다.
+- `label`(`<button> "저장"`)이 `null` 이면 "요소를 찾지 못함 — 짚은 위치와 이미지만" 으로 보인다.
+- **`label` 은 손님이 고른 범위의 이름이다**(#694). 범위를 넓혀 골랐으면 `컴포넌트 ProfileForm`·`폼 #profile`, 화면 전체면 `화면 전체` 다. `image?kind=crop` 도 그 범위의 그림이다(화면 전체면 화면). 그대로 보이면 된다. 상세 `element` 의 `scopes`·`scope` 로 "처음 짚은 것" 을 함께 보일 수 있다(`scopes[0]` 이 처음 짚은 요소). 끌어서 고른 영역이면 `label` 이 `영역 · 요소 3개`·`빈 자리` 이고 `scopes[0].kind` 가 `region`, 상세 `element.members`(영역 안 요소)·`element.near`(빈 자리 둘레)가 있다.
+- **여러 곳(#694 PR-5)**: 손님이 ①②… 여러 곳을 짚어 보낼 수 있다. 목록·상세의 `label` 은 "① 컴포넌트 ProfileForm 외 1곳" 이다. 상세 `marks: [{n, label, hasCrop}]` 로 곳마다 이름을 보이고, 그림은 `image?kind=crop&mark=n`(n=1 은 지금 `crop` 과 같다). `hasAnnotated` 면 `image?kind=annotated` 가 곳마다 테두리와 번호를 그린 화면이다 — 자세히 화면에서 이것을 먼저 보이면 번호와 위치가 한눈에 맞는다. 한 곳이면 `marks` 가 하나라 지금 화면 그대로 두면 된다.
+- 409 `DEVICE_SHARE_FEEDBACK_INVALID_TRANSITION`: 그 사이 다른 곳(기기 터미널·에이전트)에서 상태가 바뀌었다. 목록을 다시 읽는다.
+- 살아 있는 공유가 있으면 지금처럼 10초마다 다시 읽으면 된다(새 피드백·에이전트의 고침 표시가 반영된다).
 
 ### 4.12 AiCredential — `com.example.dvely.aiaccount.presentation` (3)
 
@@ -647,6 +806,15 @@ PUT /api/v1/ai-credentials/ANTHROPIC
 키를 등록하지 않은 채 AI 실행을 요청하면 `400 AI_CREDENTIAL_NOT_REGISTERED` 가 온다. 코딩 에이전트뿐 아니라 **벤더 제공자를 지정한 계획·채팅·코드 생성도 마찬가지**다(#364) — 서버가 운영자 키로 대신 채워주는 경로 자체가 없다(제공사 약관상 사용자를 대신한 결제·중개가 금지되고, 공개 운영에서는 로그인한 누구나 운영자에게 과금할 수 있는 구멍이 된다). FE 는 이 코드를 받으면 키 등록 화면으로 보내면 된다.
 
 키에 공백·제어문자가 있으면 400 이다. 컨테이너 환경변수로 그대로 주입되는 값이라, 개행이 섞여 붙여넣어진 키를 조용히 받지 않는다.
+
+**코딩 에이전트 기본 스킬(#725)** — `com.example.dvely.agentskill.presentation` (2). 등록한 키로 도는 `CLAUDE_CODE` · `CODEX` 에 기본으로 붙는 스킬과 그 스위치다. 기본은 켜짐이고, 끄면 다음 실행부터 아무것도 붙지 않는다. 응답은 다른 API 와 같은 envelope 다(`data` 안, `ai-providers` 와 같은 방식). 자세한 계약은 `api.md` §9.7.
+
+| 메서드 | 경로 | 용도 |
+|---|---|---|
+| GET | `/api/v1/agent/skills` | `data: {enabled, appliesTo, skills[{name, summary, source, sourceUrl, license}]}`. 한 번도 바꾸지 않았으면 `enabled: true` |
+| PUT | `/api/v1/agent/skills` | `{"enabled": false}` → `data` 에 같은 모양으로 바뀐 값. `enabled` 가 없으면 400. PAT 로는 못 바꾼다(403) |
+
+`skills` 는 꺼져 있어도 같은 목록이 온다(켜면 무엇이 붙는지 보여 주는 용도). `sourceUrl` 은 Qeploy 가 쓴 스킬이면 `null` 이다.
 
 ---
 
@@ -877,6 +1045,20 @@ CODE 단계는 GitHub 저장소 연결과 무관하게 동작합니다(Docker �
 
 동일 값으로 다시 PUT하면 이력·승인 없이 현재 상태 그대로 반환(no-op)되고, 이미 대기 중인 변경이 있으면 409입니다(먼저 처리 필요).
 
+`computeTier` 는 AWS 서버를 만들 때의 기본 사양입니다(#597). `POST /api/v1/projects/{id}/servers` 에서 `instanceType` 을 비우면 적용된 등급으로 띄웁니다.
+
+| computeTier | 띄우는 EC2 |
+|---|---|
+| `MICRO` | `t3.micro` |
+| `SMALL` | `t3.small` |
+| `MEDIUM` | `t3.medium` |
+| `LARGE` | `t3.large` |
+
+- `instanceType` 을 직접 보내면 그 값이 등급보다 우선합니다.
+- 인프라 설정이 없거나 웹 전용 서버(`webOnly=true`)면 `t3.micro` 입니다.
+- 승인 대기 중인 설정 변경(`pendingChange`)은 쓰지 않습니다. 승인돼 `settings` 에 들어간 값만 씁니다.
+- 승인 카드 요약에 사양과 출처가 같이 나옵니다. 예: `EC2 백엔드 서버 생성 (t3.large · 인프라 설정 LARGE, 과금)`. 출처는 `요청 지정` · `인프라 설정 <등급>` · `기본값` 중 하나입니다. 응답 필드는 바뀌지 않았습니다.
+
 ### 5.7 Cost-budget 조회/설정
 
 ```
@@ -893,7 +1075,7 @@ CODE 단계는 GitHub 저장소 연결과 무관하게 동작합니다(Docker �
 ③ DELETE /api/v1/projects/12/settings/cost-budget
 → 204(예산 해제, 멱등)
 ```
-`estimatedMonthlyCost`는 정적 가격표 기반 **가정 추정치**이며 실시간 클라우드 청구 금액이 아닙니다. 인프라 미구성/클라우드 미연결 상태여도 200과 `costAvailable=false`로 응답합니다(추정 필드는 null/빈 배열).
+`estimatedMonthlyCost`는 정적 가격표 기반 **가정 추정치**이며 실시간 클라우드 청구 금액이 아닙니다. 인프라 미구성/클라우드 미연결 상태여도 200과 `costAvailable=false`로 응답합니다(추정 필드는 null/빈 배열). AWS `SERVER` 의 `COMPUTE` 금액은 서버 생성이 쓰는 등급→인스턴스 표(위 5.6)와 같은 출처라, 등급을 바꾸면 추정과 실제로 뜨는 사양이 함께 바뀝니다. 실제 가격은 연결한 계정의 리전마다 다를 수 있습니다.
 `budgetStatus`: `NO_BUDGET`(예산 미설정) · `WITHIN_BUDGET` · `OVER_BUDGET` · `NOT_EVALUABLE`(예산은 있지만 추정 불가 상태).
 
 ### 5.8 Cloud Ops (자연어 chat 경유 — INFRA_OPERATE)

@@ -8,6 +8,9 @@ import com.example.dvely.agent.application.orchestrator.AgentOrchestrator;
 import com.example.dvely.agent.application.result.AgentSubmitResult;
 import com.example.dvely.agent.application.service.AgentEventStreamService;
 import com.example.dvely.agent.application.service.AiProviderQueryService;
+import com.example.dvely.agent.application.service.PreviewRevertService;
+import com.example.dvely.agent.application.service.TaskStatusQueryService;
+import com.example.dvely.agent.application.service.TaskStatusQueryService.TaskStatusResult;
 import com.example.dvely.agent.infrastructure.store.TaskStore;
 import com.example.dvely.agent.presentation.dto.AiProvidersResponse;
 import com.example.dvely.agent.presentation.dto.DecisionRequest;
@@ -18,7 +21,9 @@ import com.example.dvely.agent.presentation.dto.TaskStatusResponse;
 import com.example.dvely.agent.presentation.dto.TaskInputRequest;
 import com.example.dvely.common.exception.NotFoundException;
 import com.example.dvely.common.response.RawApiResponse;
+import com.example.dvely.preview.application.result.BulkPreviewCloseResult;
 import com.example.dvely.preview.application.service.PreviewSessionService;
+import com.example.dvely.preview.presentation.dto.response.PreviewCloseAllResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -52,6 +57,8 @@ public class AgentController {
     private final PreviewSessionService previewSessionService;
     private final AgentEventStreamService agentEventStreamService;
     private final AiProviderQueryService  aiProviderQueryService;
+    private final TaskStatusQueryService  taskStatusQueryService;
+    private final PreviewRevertService    previewRevertService;
 
     @Operation(
             summary = "에이전트 요청 제출",
@@ -122,21 +129,15 @@ public class AgentController {
             @AuthenticationPrincipal Long userId,
             @Parameter(description = "에이전트 태스크 ID", example = "a1b2c3d4-e5f6-7890-abcd-ef1234567890")
             @PathVariable String taskId) {
-        AgentTask task = taskStore.getOwned(taskId, userId);
-        if (task == null) {
-            throw taskNotFound(taskId);
-        }
-        AgentTaskFailure failure = taskStore.getFailure(taskId, userId);
+        // #619: 읽기 전용 트랜잭션 하나에서 run 행 프로젝션 1회 + approvals 1회. FE 가 2초마다 부르는 경로다.
         // #57 (QA report §5.6/H1/M3): pendingApprovalId reuses AgentOrchestrator's retry() gate
-        // verbatim (see its javadoc) so this read-side field can never drift from what /retry
-        // actually enforces — a still-PENDING approval (e.g. BuildFailureRecoveryService's
+        // verbatim (see TaskStatusQueryService) so this read-side field can never drift from what
+        // /retry actually enforces — a still-PENDING approval (e.g. BuildFailureRecoveryService's
         // "자동 수정 및 재build" CHANGE approval) both blocks /retry and is surfaced here for the
         // task screen to link directly to, without a separate GET /approvals scan (M3).
-        Long pendingApprovalId = agentOrchestrator.findPendingApprovalId(taskId);
-        boolean retryable = failure != null
-                && task.status() == com.example.dvely.agent.application.dto.TaskStatus.FAILED
-                && failure.retryable()
-                && pendingApprovalId == null;
+        TaskStatusResult task = taskStatusQueryService.find(taskId, userId)
+                .orElseThrow(() -> taskNotFound(taskId));
+        AgentTaskFailure failure = task.failure();
         return ResponseEntity.ok(new TaskStatusResponse(
                 task.taskId(),
                 task.status(),
@@ -151,10 +152,10 @@ public class AgentController {
                 failure == null ? null : failure.suggestedFix(),
                 failure == null ? 0 : failure.attempt(),
                 failure == null ? 0 : failure.maxAttempts(),
-                retryable,
-                pendingApprovalId,
-                taskStore.getClarification(taskId),
-                taskStore.getAnsweredClarification(taskId)
+                task.retryable(),
+                task.pendingApprovalId(),
+                task.clarification(),
+                task.answeredClarification()
         ));
     }
 
@@ -288,22 +289,46 @@ public class AgentController {
     }
 
     @Operation(
-            summary = "에이전트 세션 종료",
-            description = "현재 사용자의 PreviewSession을 만료시키고 연결된 Docker 컨테이너를 종료합니다. " +
-                          "작업이 끝난 후 리소스를 반환할 때 호출하세요."
+            summary = "프리뷰를 이 작업이 고치기 전으로 되돌리기",
+            description = "변경 전후를 비교한 뒤 되돌리기를 고를 때 부릅니다. CODE 가 고치기 직전에 떠 둔 앱 파일(node_modules·.git 제외, "
+                    + "6시간 보관)로 프로젝트의 열린 프리뷰를 되돌리고, 의존성을 다시 맞춘 뒤 프리뷰 서버를 다시 띄웁니다. 끝날 때까지 "
+                    + "기다립니다(수 초~수십 초). 저장소가 없는 프로젝트만 — 저장소가 있으면 결과 승인의 거절이 되돌립니다."
     )
     @ApiResponses({
-            @ApiResponse(responseCode = "204", description = "컨테이너 삭제 완료"),
-            @ApiResponse(responseCode = "404", description = "실행 중인 컨테이너 없음"),
+            @ApiResponse(responseCode = "204", description = "되돌리고 프리뷰를 다시 띄웠다"),
+            @ApiResponse(responseCode = "404", description = "없는 작업·남의 작업"),
+            @ApiResponse(responseCode = "409", description = "되돌릴 수 없다 — 작업이 아직 돈다, 저장소가 연결됐다, 떠 둔 파일이 없거나 기한이 지났다, "
+                    + "그 뒤로 프리뷰가 새로 떴다, 열린 프리뷰가 없다. 메시지가 이유를 말한다")
+    })
+    @PostMapping("/tasks/{taskId}/preview-revert")
+    public ResponseEntity<Void> revertPreview(
+            @AuthenticationPrincipal Long userId,
+            @PathVariable String taskId
+    ) {
+        previewRevertService.revert(taskId, userId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @Operation(
+            summary = "에이전트 세션 종료",
+            description = "현재 사용자의 열린 PreviewSession 을 모두 닫고 Docker 컨테이너를 종료합니다. "
+                    + "진행 중이거나 결정(결과 승인 등)을 기다리는 작업의 프리뷰는 닫지 않고 `kept` 에 남깁니다 — 그 작업물은 "
+                    + "컨테이너 안에만 있습니다(#650). 끝난 작업(DONE·CANCELLED)·실패한 작업(FAILED)·프로젝트 프리뷰는 닫습니다."
+    )
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "닫은 수(`closed`)와 남긴 프리뷰(`kept`)"),
+            @ApiResponse(responseCode = "404", description = "열린 프리뷰 없음"),
+            @ApiResponse(responseCode = "409", description = "PREVIEW_IN_USE — 열린 프리뷰가 모두 작업이 쓰는 것이라 하나도 닫지 않았다. "
+                    + "`data.blocked` 에 막은 세션"),
             @ApiResponse(responseCode = "401", description = "인증 필요")
     })
     @DeleteMapping("/session")
-    public ResponseEntity<Void> closeSession(@AuthenticationPrincipal Long userId) {
-        int closed = previewSessionService.closeAllOwned(userId);
-        if (closed == 0) {
+    public PreviewCloseAllResponse closeSession(@AuthenticationPrincipal Long userId) {
+        BulkPreviewCloseResult result = previewSessionService.closeAllOwned(userId);
+        if (result.closed() == 0 && result.kept().isEmpty()) {
             throw new NotFoundException("종료할 PreviewSession을 찾을 수 없습니다.");
         }
-        return ResponseEntity.noContent().build();
+        return PreviewCloseAllResponse.from(result);
     }
 
     private NotFoundException taskNotFound(String taskId) {

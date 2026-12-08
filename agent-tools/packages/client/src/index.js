@@ -1,3 +1,5 @@
+import { canonicalApiUrl, statusUrlFor } from './address.js';
+
 /**
  * Qeploy REST client.
  *
@@ -17,6 +19,10 @@ export class QeployApiError extends Error {
 
   /** What an agent should read: the cause and, where possible, what to do about it. */
   toAgentMessage() {
+    // Already the site's own notice; a prefix would only bury it.
+    if (this.code === 'SERVICE_SUSPENDED') {
+      return this.message;
+    }
     if (this.status === 401) {
       // Not "QEPLOY_TOKEN": most people never set it — their token came from `qeploy login`.
       return 'Qeploy 인증에 실패했습니다. 토큰이 만료·폐기되었거나 잘못되었습니다. 새 토큰을 발급해 주세요.';
@@ -77,6 +83,31 @@ function pathId(name, value) {
   return String(value);
 }
 
+/**
+ * The status lookup runs only after a request has already failed, so it gets a short leash of its
+ * own — a slow answer about the outage should not double the wait for the outage itself.
+ */
+const STATUS_TIMEOUT_MS = 5000;
+
+/**
+ * The notice the site publishes in /status.json, as an error.
+ *
+ * Only string fields are used and each is cut short: the file comes from whatever host the user
+ * pointed the client at, and its text ends up in a terminal and in the agent's context.
+ */
+function suspendedError(status, path) {
+  const field = (value) => (typeof value === 'string' ? value.trim().slice(0, 500) : '');
+  const title = field(status.title) || 'Qeploy 서비스 일시 중단';
+  const since = field(status.since);
+  const message = field(status.message);
+  return new QeployApiError(
+    503,
+    'SERVICE_SUSPENDED',
+    [since ? `${title} (${since}부터)` : title, message].filter(Boolean).join('\n'),
+    path
+  );
+}
+
 export class QeployClient {
   /**
    * @param {{baseUrl: string, token: string, fetchImpl?: typeof fetch, timeoutMs?: number}} options
@@ -85,7 +116,8 @@ export class QeployClient {
     if (!baseUrl) throw new Error('QEPLOY_API_URL 이 필요합니다.');
     if (!token) throw new Error('QEPLOY_TOKEN 이 필요합니다.');
     // Trailing slashes would produce "//api/v1/..." which some gateways treat as a different path.
-    this.baseUrl = checkBaseUrl(baseUrl);
+    // The old default (qeploy.com) is only the web front now; see address.js.
+    this.baseUrl = canonicalApiUrl(checkBaseUrl(baseUrl));
     this.token = token;
     this.fetchImpl = fetchImpl;
     this.timeoutMs = timeoutMs;
@@ -114,7 +146,9 @@ export class QeployClient {
       if (e.name === 'AbortError') {
         throw new QeployApiError(0, 'TIMEOUT', `요청이 ${this.timeoutMs}ms 안에 끝나지 않았습니다.`, path);
       }
-      throw new QeployApiError(0, 'NETWORK', `Qeploy 에 연결할 수 없습니다: ${e.message}`, path);
+      throw await this.orSuspended(
+        new QeployApiError(0, 'NETWORK', `Qeploy 에 연결할 수 없습니다: ${e.message}`, path)
+      );
     } finally {
       clearTimeout(timer);
     }
@@ -129,25 +163,100 @@ export class QeployClient {
     } catch {
       // A proxy or error page can return HTML; surface the status rather than a parse error.
       if (!response.ok) {
-        throw new QeployApiError(response.status, null, text.slice(0, 200), path);
+        throw await this.orSuspended(new QeployApiError(response.status, null, text.slice(0, 200), path));
       }
-      throw new QeployApiError(response.status, 'BAD_RESPONSE', 'JSON 이 아닌 응답을 받았습니다.', path);
+      throw await this.orSuspended(
+        new QeployApiError(response.status, 'BAD_RESPONSE', 'JSON 이 아닌 응답을 받았습니다.', path)
+      );
     }
 
     if (!response.ok) {
-      throw new QeployApiError(
+      const error = new QeployApiError(
         response.status,
         payload?.code ?? null,
         payload?.message ?? `HTTP ${response.status}`,
         path
       );
+      // The API answers every failure with a JSON envelope. An empty body is a host with no API
+      // behind it — static hosting answers a write with a bare 405.
+      throw payload && typeof payload === 'object' ? error : await this.orSuspended(error);
     }
     // Unwrap the envelope when present; some endpoints may return a bare body.
     return payload && typeof payload === 'object' && 'data' in payload ? payload.data : payload;
   }
 
+  /**
+   * Swaps an answer that did not come from the API for the reason, when the site says it is
+   * suspended.
+   *
+   * While Qeploy is suspended the web front stays up on static hosting with no API behind it, so
+   * every call gets that host's HTML 404 — reported as-is, "대상을 찾을 수 없습니다:
+   * /api/v1/projects", as if the project were gone. The site publishes /status.json for this case.
+   * For our own API the file is on the web host (qeploy.com), which stays up when the API host is
+   * gone; for any other address it is `<address>/status.json`.
+   *
+   * No Authorization header: the file is public, and the token goes nowhere it is not needed. Any
+   * failure here — no file, not JSON, not suspended — leaves the original error as it was.
+   */
+  async orSuspended(error) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.min(this.timeoutMs, STATUS_TIMEOUT_MS));
+    try {
+      const response = await this.fetchImpl(statusUrlFor(this.baseUrl), { signal: controller.signal });
+      if (!response.ok) return error;
+      const status = JSON.parse(await response.text());
+      return status?.status === 'suspended' ? suspendedError(status, error.path) : error;
+    } catch {
+      return error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   get(path) {
     return this.request('GET', path);
+  }
+
+  /**
+   * A GET whose answer is a file, not the JSON envelope (an image). Errors still come back as the
+   * envelope and are reported the same way as request()'s.
+   *
+   * @returns {Promise<{bytes: Buffer, contentType: string}>}
+   */
+  async getBytes(path, { maxBytes = 4 * 1024 * 1024 } = {}) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    let response;
+    let bytes;
+    try {
+      response = await this.fetchImpl(this.baseUrl + path, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${this.token}` },
+        signal: controller.signal,
+      });
+      bytes = Buffer.from(await response.arrayBuffer());
+    } catch (e) {
+      if (e.name === 'AbortError') {
+        throw new QeployApiError(0, 'TIMEOUT', `요청이 ${this.timeoutMs}ms 안에 끝나지 않았습니다.`, path);
+      }
+      throw await this.orSuspended(new QeployApiError(0, 'NETWORK', `Qeploy 에 연결할 수 없습니다: ${e.message}`, path));
+    } finally {
+      clearTimeout(timer);
+    }
+    if (!response.ok) {
+      let payload = null;
+      try {
+        payload = JSON.parse(bytes.toString('utf8'));
+      } catch {
+        // not the envelope
+      }
+      const error = new QeployApiError(response.status, payload?.code ?? null, payload?.message ?? `HTTP ${response.status}`, path);
+      throw payload && typeof payload === 'object' ? error : await this.orSuspended(error);
+    }
+    if (bytes.length > maxBytes) {
+      throw new QeployApiError(response.status, 'TOO_LARGE', `응답이 ${maxBytes} 바이트를 넘습니다.`, path);
+    }
+    return { bytes, contentType: String(response.headers?.get?.('content-type') ?? '') };
   }
 
   post(path, body) {
@@ -286,4 +395,108 @@ export class QeployClient {
   async getServerLogs(serverId) {
     return this.get(`/api/v1/servers/${pathId('serverId', serverId)}/logs`);
   }
+
+  // ── Device shares (내 기기 프리뷰) ─────────────────────────────────────────
+  /**
+   * Creates a share link for a screen running on this machine.
+   *
+   * The plaintext view token and control secret are in this response and nowhere else — the server
+   * keeps hashes only — so the caller must use the URLs it gets back rather than ask again.
+   *
+   * @returns {Promise<{shareId: number, viewUrl: string, controlUrl: string, tunnelUrl: string, expiresAt: string}>}
+   */
+  createDeviceShare({ kind, targetLabel, ttlMinutes } = {}) {
+    return this.post('/api/v1/device-shares', {
+      kind,
+      targetLabel,
+      ...(ttlMinutes ? { ttlMinutes } : {}),
+    });
+  }
+
+  listDeviceShares() {
+    return this.get('/api/v1/device-shares');
+  }
+
+  async revokeDeviceShare(shareId) {
+    return this.request('DELETE', `/api/v1/device-shares/${pathId('shareId', shareId)}`);
+  }
+
+  // ── Pin feedback (짚기 피드백, #681·#683) ──────────────────────────────────
+  /**
+   * Feedback left on any of my shares, most recently changed first.
+   *
+   * With a PAT the server leaves out what the owner has not taken yet (NEW) or turned down
+   * (DISMISSED): a guest's words reach an agent only after a person accepted them (§14.7).
+   *
+   * @param {{status?: 'ACCEPTED'|'FIXED'|'CONFIRMED'|'NEW'|'DISMISSED', limit?: number}} [options]
+   */
+  listShareFeedback({ status, limit } = {}) {
+    const query = new URLSearchParams();
+    if (status !== undefined) {
+      if (!FEEDBACK_STATUSES.has(status)) throw new TypeError(`status 는 ${[...FEEDBACK_STATUSES].join('·')} 중 하나입니다: ${status}`);
+      query.set('status', status);
+    }
+    if (limit !== undefined) {
+      if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new TypeError(`limit 는 1~50 입니다: ${limit}`);
+      query.set('limit', String(limit));
+    }
+    const qs = query.toString();
+    return this.get(`/api/v1/device-share-feedback${qs ? `?${qs}` : ''}`);
+  }
+
+  async listShareFeedbackForShare(shareId) {
+    return this.get(`/api/v1/device-shares/${pathId('shareId', shareId)}/feedback`);
+  }
+
+  /** The feedback with its element description, notes and whether images exist. */
+  async getShareFeedback(feedbackId) {
+    return this.get(`/api/v1/device-share-feedback/${pathId('feedbackId', feedbackId)}`);
+  }
+
+  /**
+   * The prompt the server builds for agents (§14.5): screen, element, components, source
+   * candidates, and the person's words fenced as data.
+   *
+   * @returns {Promise<{markdown: string}>}
+   */
+  async getShareFeedbackPrompt(feedbackId) {
+    return this.get(`/api/v1/device-share-feedback/${pathId('feedbackId', feedbackId)}/prompt`);
+  }
+
+  /**
+   * The crop of what was picked, the whole screen at that moment, or (when several places were
+   * pinned) the screen with each place outlined and numbered. JPEG.
+   *
+   * @param {'crop'|'screen'|'annotated'} kind
+   * @param {{mark?: number}} [options] which place's crop, 1-5 (1 by default); crop only
+   * @returns {Promise<Buffer>}
+   */
+  async getShareFeedbackImage(feedbackId, kind = 'crop', { mark } = {}) {
+    if (kind !== 'crop' && kind !== 'screen' && kind !== 'annotated') {
+      throw new TypeError(`kind 는 crop · screen · annotated 중 하나입니다: ${kind}`);
+    }
+    if (mark !== undefined && (!Number.isInteger(mark) || mark < 1 || mark > 5 || (mark > 1 && kind !== 'crop'))) {
+      throw new TypeError(`mark 는 1~5 이고 crop 에만 씁니다: ${mark}`);
+    }
+    const { bytes, contentType } = await this.getBytes(
+      `/api/v1/device-share-feedback/${pathId('feedbackId', feedbackId)}/image?kind=${kind}${mark > 1 ? `&mark=${mark}` : ''}`,
+      { maxBytes: 2 * 1024 * 1024 }
+    );
+    if (!contentType.startsWith('image/jpeg') || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
+      throw new QeployApiError(200, 'BAD_RESPONSE', 'JPEG 이 아닌 응답을 받았습니다.', `/api/v1/device-share-feedback/${feedbackId}/image`);
+    }
+    return bytes;
+  }
+
+  /**
+   * Marks taken feedback fixed. The person who pinned it is told on their viewer and can confirm or
+   * reopen it. Only feedback in ACCEPTED can be marked (409 otherwise).
+   *
+   * @param {{note?: string}} [options] up to 300 characters, shown to that person
+   */
+  async markShareFeedbackFixed(feedbackId, { note } = {}) {
+    return this.post(`/api/v1/device-share-feedback/${pathId('feedbackId', feedbackId)}/fixed`, note ? { note } : {});
+  }
 }
+
+const FEEDBACK_STATUSES = new Set(['ACCEPTED', 'FIXED', 'CONFIRMED', 'NEW', 'DISMISSED']);

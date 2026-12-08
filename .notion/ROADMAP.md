@@ -1,6 +1,6 @@
 # Qeploy 단위(Unit) 파이프라인 로드맵
 
-> 기준일: 2026-10-28 · 기준 커밋: 5f7e1cfc(develop) · 코드 실측 기반
+> 기준일: 2026-11-17 · 기준 커밋: e8ee1849(develop) · 코드 실측 기반
 
 이 문서는 `danto/<도메인>` 단위 작업 파이프라인의 SSOT다. 우선순위, 진행 상태, 세션 인계 정보를 이 문서 하나로 관리한다.
 
@@ -9,6 +9,208 @@
 ---
 
 ## 1. 현재 상태
+
+- 2026-11-30(저녁): **12/1 본선 준비를 마쳤다. 본선 시연 영상 v3.1(한 앱 "오늘의 커피"로 만들기 → 짚기 → 비교 → 저장소 → 서버·DB → AWS → 도메인 → 터미널 MCP·휴대폰 → push, 3분 52초)을 렌더했고, 녹화에서 찾은 프리뷰 감지 결함을 #733 으로 고쳤다.** develop 최신 **V79**, #733 은 마이그레이션 없음
+  - **11/27~29 병합(본선 전 다듬기)**: #718(Claude Code 거절될 명령, #717) · #720(타임라인 문구, #719) · #722(변경 전후 비교·되돌리기, #721) · #724(build 없는 package.json 정적 루트, #723) · #726(코딩 에이전트 기본 스킬 + 끄기, **V79**, #725, `state.md` §4.89) · #728(비교 그림 웹 글꼴, #727) · #730(코딩 에이전트 결과도 build 스크립트가 있으면 프리뷰 전에 빌드, #729) · #732(빌드 컨테이너 null 사용자 — AWS 배포 빌드가 모두 막히던 것, #731 은 main 릴리스 때 닫힘). FE: #222(#221) · #224(비교, #223) · #227(#225) · #228(기본 스킬 화면, #226) · #232(새로고침한 대화의 서버·DB 생성 승인, #231) · #230(입력창 예시 칩 제거, #229, 11/30 병합)
+  - **실제 배포 리허설(11/30)**: 시연 계정 GitHub cukity + AWS Academy(임시 자격은 로컬 전용 설정, 올리지 않음) + Cloudflare 로 저장소 → RDS → EC2(2분) → `cafe-menu.qeploy.com` 까지 실제로 했다. 그 과정에서 #731·FE #231 을 찾아 고쳤다. Academy 랩이 끝나 EC2 가 꺼졌으므로 `cafe-menu.qeploy.com` 은 화면만 GitHub Pages(cukity/cafe-menu `gh-pages`, a6fe552 빌드)로 돌렸다 — 주문 API 는 없다
+  - **#733**(`state.md` §4.90): `PreviewRuntimeDetector` 가 프레임워크가 있어야만 NODE_SERVER 로 봐서, 에이전트가 쓴 `node:http` + `mysql2` 서버가 정적으로 떠 주문 API 가 죽었다. `start` 가 있고 프레임워크·DB 드라이버(dependencies)·`node <파일>` 실행 중 하나면 NODE_SERVER. 로컬 실측으로 프리뷰 주문 저장까지 확인
+  - **녹화에서 본 남은 것(본선 뒤, 이슈 미작성)**: 서버가 RUNNING 이 돼도 대화에 알리는 메시지가 없다 · 도메인 연결 메시지가 VERIFYING/PENDING 에서 갱신되지 않는다 · 배포를 마쳐도 프로젝트 `deploy_status` 가 DRAFT 로 남는다
+  - **다음**: #733 PR 병합(사용자 승인). 12/1 본선. 그 뒤 위 세 가지 이슈화, develop → main 릴리스(#731 닫힘), dependabot·라이선스(특허 출원 뒤). A1 자리(재시도 계속)
+
+- 2026-11-26(새벽): **프리뷰 짚기를 실제 Claude Code(사용자 키, 로컬)로 끝까지 확인했고, 짚기 범위 PR-6(같은 것 모두 · 고칠 글)을 웹·서버·뷰어·프리뷰에 넣었다(#694).** 마이그레이션 없음
+  - 실측: 「저장」 짚고 "① 버튼만 더 크게" → `styles.css` 에 `#profile-form .actions .btn-primary` 규칙 하나(18초), 메뉴 「주문」 `같은 것 3개 모두` + "모두 굵게" → 공통 규칙 `.main-nav a` 만(12초). 로컬에서 에이전트를 돌리는 우회(이미지·2단 중계·세션 잇기)는 메모리 `preview-pin-server-preview`
+  - 프리뷰 짚기 소스 후보(§4.82, BE PR-2): CODE 직전 프리뷰 컨테이너에서 id·클래스·글을 찾아 "소스 후보" 로. BusyBox grep 함정
+  - PR-6 상세 `state.md` §4.80(#708·Dvely_FE #219 병합). Android·iOS 같은 것은 §4.81(iOS SwiftUI 의 이름 없는 행은 행마다 같은 자리 요소로 센다, #709 병합). 웹 textarea `NO_ELEMENT` 는 실측 좌표 실수였다
+  - 소스 후보 #710 병합(e68e8346). **코딩 에이전트 진행 실시간 표시(#600 PR-1, §4.83)**: Claude Code stream-json → `CODING_*` 태스크 이벤트 → 기존 SSE·타임라인. 사용자 키로 로컬 실측 두 번. #711 병합(b35d86ca). **CODE 결과 요약이 영어로 나오던 것(#712, §4.84)**: 계획의 `userSummary` 글자로 말을 정해 지시 끝에 못박는다. #713 병합(e99cea0b). FE 묶어 보기(Dvely_FE #189) FE #220 병합(59992077). **Codex 진행 표시(#600 PR-2, §4.85)**: `exec --json` → 같은 `CODING_*`(+`CODING_DELETE`), 실패 이유는 스트림에서. 키 없이 고정 판을 가짜 Responses API 에 붙여 실측. #714 병합(98d231a9). **세션 이어 가기 실측(#600 PR-3, §4.86)**: 후속 요청을 바로 이어 가면 $0.061 → $0.031·17초 → 10초, 6분 뒤면 $0.065(같음) → 지금은 넣지 않고 조건부 구현은 #715(대회 뒤). 실행마다 사용량 로그. #716 병합(2ede8ceb), #600 닫음. **거절될 명령에 차례를 버리던 것(#717, §4.87)**: 지시문에 Claude 의 방(Edit 로 파일, `node --check` 가능)을 적고 의존성 설치 문장을 뺐다, `--allowedTools "Bash(node --check *)"`. 실측 거절 2 → 0, $0.132·41초 → $0.073~0.080·23초, "확인 못 했다" 문장 사라짐. #718 병합(941b938d). **본선 시연 화면 다듬기**: 타임라인 생명주기 문구(#719, §4.88) + FE #221(주소창 토큰 숨김·진행 줄 아이콘·우리말 라벨). **다음**: PR 병합(사용자 승인) → 시연 영상 v5(웹 프리뷰 짚기·실시간 진행 장면). A1 자리(재시도 계속)
+
+- 2026-11-26: **졸업작품 경진대회 예선 통과 → 12/1 본선. 본선 전 추가 개발로 "서버 프리뷰에서 짚기"(#575 · Dvely_FE #211)를 시작했다.** 설계 `docs/device-preview-share-design.md` §16. Flyway **V78**(머지 직전 번호 확인)
+  - **방향**: #576(프리뷰 전용 오리진)을 기다리지 않는다. 지금의 CSP sandbox 문서에 게이트웨이가 짚기 브리지를 넣고(프리뷰 코드와 같은 권한), FE 는 `event.source` 로, 서버는 `PinResultSanitizer` 로, 프롬프트는 펜스로 결과를 데이터로만 다룬다(§16.2)
+  - **BE PR-1**(`danto/preview-pin`): 설계 + 브리지 주입(`pin-bridge.js`, CLI `inspectPoint` 그대로·동기화 테스트) + `POST /conversations/{id}/messages` 의 `pins`(5개, 하나라도 틀리면 400) + `chat_message_pins` + 계획(지금 요청만 블록)·CODE(지시 뒤 블록) 프롬프트. 상세 `state.md` §4.79
+  - BE PR #707, FE PR Dvely_FE #218(짚기 모드·범위 칩·영역·①~⑤·입력창·말풍선 칩). 로컬 FE·BE + 예제 앱 컨테이너 프리뷰로 짚기 → 칩 → 메시지 `pins` 까지 실측했고, 그때 프리뷰 열람 토큰이 "화면:" 줄로 새는 것을 찾아 고쳤다(`state.md` §4.79)
+  - **다음**: 두 PR 병합(사용자 승인, BE 직전에 Flyway 번호 확인) → AI 키가 있는 계정으로 "짚고 더 크게 → 그 버튼만 바뀜" 실측. A1 자리(재시도 계속)
+
+- 2026-11-17: **다음 기능을 "짚기 피드백"으로 정했다(#681 서버·뷰어, #682 CLI 요소 풀기, #683 MCP·CLI 내보내기, Dvely_FE #210 주인 목록, #211 서버 프리뷰에서 짚기). 첫 PR 은 설계 §14 다.** 코드 변경 0, 마이그레이션 없음(develop 최신 **V75**)
+  - **방향(사용자 결정)**
+    - Qeploy 는 Claude Code·Codex 를 대신하지 않고 보완한다. 개발·로컬 실행·MCP 로 배포 연결은 그쪽으로도 된다
+    - 비어 있는 것은 "어디를 고쳐 달라"를 넘기는 일이다. 공유한 화면의 한 지점을 짚으면 요소·화면·컴포넌트·소스 후보·이미지가 에이전트용 프롬프트가 된다
+    - 개발자 혼자 QA 할 때도, 기획자·고객이 링크로 QA 할 때도 같다
+    - 쿠버네티스는 대회(11/24) 전에는 하지 않는다. 보이지 않고, 서버가 한 대이고, 일정 위험이 크다
+  - **설계 요점**(`docs/device-preview-share-design.md` §14)
+    - 짚기는 입력이 아니라 읽기라서 보기 링크도 짚는다
+    - 터널 `0x66`~`0x69`, 뷰어 `pin-*`·`feedback-*`
+    - 손님 글은 주인이 받아야(기기 터미널 `y` 또는 웹) 에이전트로 간다. PAT 로는 받기 전 글을 읽을 수 없게 서버가 막는다
+    - 소스 후보는 기기가 찾고 손님 뷰어로는 보내지 않는다
+    - 프롬프트 Markdown 은 서버 한 곳에서 만든다
+  - **대회 필수**: #681 전부, #682 웹·Android, #683, FE #210. 여유분은 #682 iOS, 대회 뒤는 FE #211
+  - 11/16 의 FE 삭제 확인 창(Dvely_FE #186)은 PR #209 로 main 에 병합·배포했다(중단 중이라 재개 때 보인다)
+  - 설계 PR #684 병합(32d613c7). **#681 서버(PR-2)**: 짚기·저장·주인 API·에이전트 문(PAT 로는 받기 전 글 404)·확인 키·프롬프트·14일 보존. 마이그레이션 **V76**(develop 최신이 V75 라 그대로, 머지 직전 다시 확인). 상세 `state.md` §4.68, api.md §20.6
+  - 서버 PR #685 병합(c585d82f). **#681 뷰어(PR-3)**: 짚기 모드(조작권이 있어도 입력을 보내지 않음)·테두리·글 쓰는 창·내 피드백(확인 키 localStorage)·고침 알림·확인·다시 열기. 연결이 끊기면 쓰던 글을 두고 같은 자리를 다시 짚는다. 서버 코드·마이그레이션 변경 없음. 로컬 서버 + 가짜 기기로 브라우저 실측(데스크톱·폰 폭 라이트·다크). 상세 `state.md` §4.69
+  - 뷰어 PR #686 병합(0540e17c). **#682 PR-1(CLI 웹 요소 풀기)**: `share web` 이 짚기에 답한다(요소·React/Vue/Svelte 컴포넌트·소스 후보·잘라 낸 이미지), 손님 피드백을 터미널에서 받기, `--project`. 서버 변경 없음. 실제 CLI + Vite·React 19 예제로 실측. 상세 `state.md` §4.70
+  - 웹 PR #687 병합(fb2ab8a1). **#682 PR-2(Android)**: `share android` 가 짚기에 답한다(`uiautomator`·Activity·`screencap` → CLI 가 직접 JPEG). 소스 후보는 Activity·id·`strings.xml` 이름을 쓰는 레이아웃까지. 실제 에뮬레이터 + 손수 빌드한 예제 APK 로 실측. 상세 `state.md` §4.71
+  - Android PR #688 병합(bbe59c8f). **#683(MCP·CLI)**: MCP 도구 `qeploy_share_feedback_list`·`_get`(프롬프트+잘라 낸 이미지)·`_fixed`(쓰기), CLI `qeploy feedback list·show·fixed`. 받기·무시는 사람만(도구 없음). 실제 MCP 서버를 SDK 클라이언트로·CLI 로 실측. 상세 `state.md` §4.72
+  - MCP PR #689 병합(e8ee1849, 첫 CI 는 무관한 `AgentPlanExecutorTest` 로그 검사가 한 번 깨지고 재실행 통과). FE #210 → Dvely_FE #212 병합(68cf392). **Claude Code 실측 완료**: "받은 피드백 반영해 줘" 한 줄로 목록 → 열기 → 이 프로젝트 것만 골라 `SaveButton.jsx` 수정 → 고침 표시 → 손님 뷰어 알림 → 확인. 그 실측에서 찾은 잘라 내기 버그(CDP clip 이 공유 화면을 확대된 장으로 멈춤)를 #690 으로 고침. 상세 `state.md` §4.73
+  - #690 병합(d3916b77). 대회 시연 대본(Claude Docs)·포스터 1117 판(Fig3c 짚기 캡처)에 짚기 흐름 반영. **#682 PR-3(iOS)**: `share ios` 가 짚기에 답한다(AXe `describe-ui`·`screenshot`, `accessibilityIdentifier`·레이블·번들 ID·내비게이션 제목, 입력란 값은 안 보냄). 소스 후보에 SwiftUI·UIKit·스토리보드·React Native id 패턴. 서버 변경 없음. 실제 CLI + `swiftc` 로 빌드한 SwiftUI 예제·전용 시뮬레이터로 손님 짚기 → 받기 → 프롬프트까지 실측(짚기 하나 0.4~0.7초). 상세 `state.md` §4.74
+  - iOS PR #691 병합(c269d50f), #682 닫음. **`AgentPlanExecutorTest` 불안정 원인 확인**: `OrchestrationConcurrencyIntegrationTest` 가 재시도·회수로 QUEUED 에 돌려놓은 태스크를 캐시된 컨텍스트의 `AgentRunWorker` 가 1~3초 뒤 `agent-N` 스레드에서 실행하고, 키가 없어 같은 `AgentPlanExecutor` 로거에 ERROR 를 남긴다(로컬 전체 실행에서 이 테스트 앞뒤 0.7초·1초에 찍힘). 그 줄이 "ERROR 가 없다" 검사 사이에 떨어지면 깨진다. 테스트가 부른 스레드의 로그만 보게 `support/CapturedLogs` 를 두었다(`SentSql` 과 같은 이유)
+  - 로그 검사 PR #693 병합(36311816), #692 닫음. 시연 대본(Claude Docs)·포스터 `_1117_2` 에 iOS 짚기 반영
+  - **#694 짚기 범위 설계**(사용자: "딱 그 요소 하나일 때도, 일정 부분의 범위일 때도 있다. 컴포넌트 단위는 예였다"): 설계 §15. 한 번 짚으면 기기가 좁은→넓은 후보(범위 사다리)를 한꺼번에 보내고 사람이 짚은 뒤 고른다. 손짓 셋(탭 요소·끌기 영역·더 짚기 ①②) + 화면 전체. 기능 알림을 `pin-scope`·`pin-screen`·`pin-region` 으로 나눠 옛 CLI·뷰어·저장 행과 함께 돈다. 고른 범위가 주인 알림·목록·잘라 낸 그림·프롬프트에 똑같이 나오고, 화면에서 읽은 글은 펜스 블록(데이터). 코드 대조 검토 15건 반영
+  - 설계 PR #695 병합(1070931b). **#694 PR-2**: 웹 범위 사다리(요소 → 폼·컴포넌트 → 화면, 짚은 뒤 칩·Alt+↑↓ 로 고름) + 세 플랫폼 "화면 전체" + 기능 알림 `pinCaps` + 고른 범위가 주인 알림·목록·잘라 낸 그림(서버가 화면에서 자름)·프롬프트에 그대로. 프롬프트의 화면 글은 펜스 블록. 마이그레이션 없음. 실제 `share web`·`share ios` 로 실측. 상세 `state.md` §4.75
+  - PR-2 #696 병합(a428f079). 시연 대본(Claude Docs)에 범위 막대(핵심판)·범위 고르기 1분(확장판) 반영. **#694 PR-3**: Android·iOS 범위 사다리(공통 `scope.js`, 앞 칸보다 작은 상자는 칸이 아님), 넓은 칸의 id 로 찾은 소스 후보에 칸 번호를 달아 고른 칸의 후보를 맨 앞에. iOS 실측(카드 id 를 붙인 예제)에서 고른 묶음의 `accessibilityIdentifier` 줄이 후보 1번. Android 는 디스크 여유(4.4GB) 때문에 픽스처로만. 상세 `state.md` §4.76
+  - PR-3 #697 병합(1c722102). 디스크 여유가 442MB 까지 떨어져(대부분 다른 프로젝트 세션의 임시 폴더) 사용자 승인으로 구버전 Supabase Docker 이미지 6개를 지웠다(여유 7.4GB). **#694 PR-4**: 끌기로 영역(안의 요소·품은 칸·가운데 요소), 빈 자리면 네 방향 둘레, 빈 곳 탭에도 둘레. 웹 앱 틀 탭 = 빈 곳, `contenteditable` 친 글 비노출도 함께 고침. 실제 `share web` 으로 카드·빈 곳 끌기 실측. 상세 `state.md` §4.77
+  - PR-4 #698 병합(907b5ac2). **#694 PR-5**(사용자 요청으로 대회 전에): 여러 곳 ①~⑤(+ 더 짚기·Shift, 번호 배지, 번호를 글에 넣기, 짚기마다 `ref`), 서버 보관을 보는 사람마다 5개·공유 20개·`pin-keep` 15분으로, 화면이 바뀌면 묻기(서버가 화면 JPEG 로 만든 지문 — 세로 이웃 dHash), 곳마다 그림·번호 그린 화면·프롬프트 번호. **V77**(`element_json` MEDIUMTEXT, `annotated`, `device_share_feedback_mark_images`). 실제 `share web` 으로 ①② 보내기와 스크롤 뒤 묻기 실측. 상세 `state.md` §4.78
+  - **다음**: PR-5 병합(사용자 승인, 직전에 Flyway 번호 확인). PR-6(같은 것 모두·글자 일부)은 대회 뒤. FE(Dvely_FE) 여러 곳·번호 그린 화면 보기. A1 자리(재시도 계속). 시연 서버가 20일까지 없으면 발표 노트북 + 터널
+
+- 2026-11-16: **#595 사용자 AWS 에 서버·DB 가 남은 프로젝트는 지우지 않는다(PR-1).** 서비스를 다시 열기 전에 고칠 버그로 골랐다. 마이그레이션 없음(develop 최신 **V75**)
+  - 정책은 이슈 권장 (a): 막고 `409 PROJECT_DELETION_BLOCKED` 에 남은 자원 목록. 미리 보기 `GET /projects/{id}/deletion`. GitHub 저장소 삭제보다 먼저 본다
+  - 판정은 탈퇴(#613)와 같은 조건을 `cloudresource` 패키지로 옮겨 같이 쓴다. CDN 은 삭제가 스스로 정리하므로 보지 않는다
+  - 상세는 `state.md` §4.67, api.md §6.4·§13.13, FE 가이드 §2.8
+  - 같이 고른 "재개 전 버그" 가운데 #620(LLM 읽기 타임아웃 재시도, PR #632)·#616(정리 cron, PR #636)은 11/07 에 이미 develop 에 들어가 있다. #615(kaniko 상한)는 새 서버가 ARM + `IMAGE_BUILD_LOCATION=TARGET` 이라 컨트롤 플레인에서 kaniko 가 돌지 않고, 11/13 #556 코멘트로 unhak 에게 "이번에 손대지 않는다" 고 했으므로 두었다
+  - **다음**: PR 병합(사용자 승인) → FE 삭제 확인 창(Dvely_FE #186). PR-3(이미 삭제된 프로젝트의 남은 자원 점검)은 운영 재개 때 운영 DB 에서. A1 자리(재시도 계속)
+
+- 2026-11-15: **#678 게이트웨이의 무응답 회수가 작업 상태를 보게 했다.** 안쪽 앱이 죽어도 작업이 끝나지 않은 세션은 지우지 않고 502 만 준다. 결과 승인을 기다리는 작업물이 프리뷰를 여는 순간 사라지던 것을 막는다. 마이그레이션 없음(develop 최신 **V75**)
+  - FE #184 실측 중 발견했다. FE 쪽(Dvely_FE #205·#208)은 main 에 병합·배포됐다
+  - 규칙은 상한 회수와 같다(`PreviewClosePolicy`). 프로젝트 프리뷰는 지금처럼 회수해 FE 가 새 빌드로 돌아간다
+  - 상세는 `state.md` §4.66, api.md 게이트웨이 응답 코드
+  - **다음**: PR 병합(사용자 승인), 남긴 세션이 502 일 때 FE 안내(필요하면 Dvely_FE 이슈), A1 자리(재시도 계속)
+
+- 2026-11-14: **#651 내 프리뷰 목록 `GET /api/v1/preview-sessions` 를 만들었다.** 항목마다 지금 닫을 수 있는지와 이유를 닫기 가드(#650)와 같은 규칙으로 준다. Docker 를 부르지 않는다. 마이그레이션 없음(develop 최신 **V75**)
+  - 상세는 `state.md` §4.65, api.md §13.4
+  - **다음**: FE 프리뷰 닫기 화면(Dvely_FE#184)이 이 목록과 409 를 쓴다. A1 자리(재시도 계속)
+
+- 2026-11-14: **#650 사람이 프리뷰를 닫는 세 경로(단건·일괄·force 리빌드)가 작업 상태를 보게 했다.** 진행 중이거나 결정을 기다리는 작업의 프리뷰는 409 `PREVIEW_IN_USE` 로 닫지 않는다. 마이그레이션 없음(develop 최신 **V75**)
+  - 규칙은 `PreviewClosePolicy` 한 곳에 있다. 상한 회수와의 차이는 `FAILED` 하나다
+  - `DELETE /agent/session` 응답이 204 → 200 `{closed, kept}`(FE 호출 0건)
+  - 상세는 `state.md` §4.64, api.md §13.4
+  - **다음**: #651 내 프리뷰 목록 API(같은 규칙으로 `closable`), A1 자리(재시도 계속)
+
+- 2026-11-14: **에이전트 도구 0.2.0 배포를 준비했다(#668). npm 업로드는 서비스를 다시 열 때 한다.** 백엔드 코드 변경 0
+  - client·mcp·cli 를 0.2.0 으로 올렸다. cli 가 공유 API 없는 client 0.1.3 을 의존하던 것을 바로잡았다
+  - API 기본 주소는 `https://api.qeploy.com` 이다. 예전 기본값 `qeploy.com` 은 새 주소로 읽고, 중단 안내는 `qeploy.com/status.json` 에서 읽는다
+  - 상세는 `state.md` §4.63, 배포 절차는 `agent-tools/README.md` "0.2.0 배포"
+  - **다음**: 서비스를 다시 열 때 서버 응답 → FE `status.json` operational → Actions 로 npm 배포
+
+- 2026-11-14: **내 기기 화면 공유를 web·Android·iOS 모두 develop 에 넣었다(#663·#664·#665, 클립보드 경고 #666). FE 링크 관리 화면을 Dvely_FE #206 → PR #207 로 올렸다(병합은 사용자 승인).** 백엔드 코드 변경 0, 마이그레이션 없음(develop 최신 **V75**)
+  - **FE 링크 관리 화면**(PR #207)
+    - 설정의 빈 자리 "My Computer" 를 "기기 화면 공유" 로 바꿨다(`?section=device-shares`)
+    - 터미널로 만든 링크의 기기 연결·접속 수·남은 시간을 보고, 확인을 거쳐 끝낸다
+    - 살아 있는 링크가 있는 동안 10초마다 다시 읽는다. 시작 안내(CLI 명령·준비물)도 있다
+    - 로컬 서버와 실제 브라우저로 확인했다. 웹에서 끝내면 터미널의 `share web` 도 멈춘다
+  - **Android 클립보드**(#666): 창으로 띄운 에뮬레이터는 에뮬레이터에서 복사한 것이 Mac 클립보드로 넘어온다(반대 방향은 안 넘어감). `-no-window` 로 띄운 경우가 아니면 CLI 가 경고한다
+  - **다음**
+    - PR #207 병합(사용자 승인)
+    - 서비스를 다시 열 때 `@qeploy/cli` 를 새로 배포한다. npm 은 아직 0.1.4 라 `share` 명령이 없고, FE 안내의 `npx @qeploy/cli share …` 가 동작하지 않는다
+    - A1 자리(재시도 계속)
+    - 뒤에 있는 주인 탭이 다시 연결되던 원인은 아직 확정하지 못했다(서버 INFO 로그로 지켜본다)
+
+- 2026-11-13(저녁): **내 기기 화면 공유 2단계(Android)를 병합하고(#657·#658·#659), 실측에서 찾은 두 가지를 고쳤다(#660 한글 붙여넣기 간격, #661 다시 들어온 주인이 손님 조작권을 빼앗지 않음). 3단계(iOS 시뮬레이터)는 #663(설계·서버·뷰어)·#664(CLI)·이 문서 PR 로 올렸다(#662).** 마이그레이션 없음(develop 최신 **V75**)
+  - **3단계 요점**
+    - 사용자가 설치한 AXe 2.x 로 시뮬레이터 화면(JPEG)을 받고 입력을 넣는다. 서버는 1단계 JPEG 경로 그대로다
+    - 한/영은 화면 키보드를 읽어 Caps Lock 으로 바꾸고, 한글은 2벌식 키 순서로 넣는다
+    - 앱 묶기는 pid 로 본다
+    - 상세는 `state.md` §4.62, 설계 §13
+  - **실측 환경**(이 맥)
+    - AXe 는 Homebrew 가 기본 Xcode(26.6)를 이유로 설치를 막았다. formula 와 같은 파일·sha256·서명으로 `~/.local/opt/axe-2.0.4` 에 설치했다(실행 파일 `~/.local/bin/axe`)
+    - 확인용 시뮬레이터 "Qeploy Share Test"(iPhone 17 Pro, iOS 26.5)를 따로 만들었다. 원래 켜져 있던 시뮬레이터 4대는 사용자의 다른 작업용이라 건드리지 않는다
+  - **포스터 최종본**: `~/Downloads/2026 졸업작품 포스터_컴소_YJ_Dvely_최종.{pptx,pdf}`(사용자 요청)
+    - 핵심기술 2번 절 그림 4 를 Android 공유 화면으로 바꿨다. iOS 는 확인 전이라 넣지 않았다
+    - 출력은 11/16~20, 제출은 11/20
+  - **열린 문제**
+    - 뒤에 있는 주인 탭이 다시 연결되던 원인을 확정하지 못했다. 이제 끊긴 이유가 서버 로그(INFO)에 남는다
+    - Android 에뮬레이터의 호스트 클립보드 공유 여부를 확인해야 한다
+  - **다음**
+    - #663 → #664 → 문서 PR 순서로 병합(사용자 승인)
+    - 포스터에 iOS 를 더할지(사용자 결정)
+    - A1 자리(재시도 계속), FE 링크 관리 화면
+
+- 2026-11-13: **내 기기 화면 공유 2단계(Android 에뮬레이터)를 만들었다 — PR #657(설계 §12·서버 H.264 중계·뷰어 WebCodecs), #658(CLI `qeploy share android`), 문서 #659(#656).** 병합은 사용자 승인 대기. 마이그레이션 없음(develop 최신 **V75**). #648·#655 를 병합했고, #556 에 운영 env `IMAGE_BUILD_LOCATION=TARGET` 협의 코멘트를 올렸다
+  - **2단계 요점**
+    - 사용자가 설치한 scrcpy(4.x·5.x, `brew install scrcpy`)의 서버만 써서 에뮬레이터 화면을 H.264 로 받는다
+    - 서버는 GOP(2MiB)와 보는 사람별 순서 큐(3MiB)로 나눠 주고, 뷰어는 WebCodecs 로 푼다
+    - 입력은 scrcpy 제어 메시지로 바꾼다. 한글은 에뮬레이터 클립보드 붙여넣기다
+    - 에뮬레이터만 받고, 공유를 앱 하나로 묶는다(앱 밖이면 1초 안에 되돌린다)
+    - 상세는 `state.md` §4.61, 설계 §12
+  - **실측 환경**(이 맥)
+    - Android SDK 에 emulator 와 `system-images;android-35;google_apis;arm64-v8a` 를 깔았다
+    - AVD `qeploy_test`(Pixel 7, 데이터 2GB)를 `-no-window` 로 띄웠다. 디스크 여유는 약 15GB 다
+    - 에뮬레이터 Chrome 의 첫 실행 화면은 `/data/local/tmp/chrome-command-line` 으로 껐다
+  - **실측에서 찾은 것**
+    - 한글을 한 글자씩 빠르게 넣으면 마지막 글자만 남았다 → 붙여넣기 사이 200ms
+    - 캡처 전 `RESET_VIDEO` 에 scrcpy 5.0.1 서버가 죽었다 → 첫 장 전에는 보내지 않는다
+  - **다음**
+    - #657 → #658 → #659 순서로 병합(사용자 승인)
+    - A1 자리(재시도 계속)
+    - 포스터 확정(사용자 "다 되면 확정")
+    - FE 링크 관리 화면
+    - 3단계 iOS 시뮬레이터
+
+- 2026-11-11~12: **방향을 바꿨다 — 서버리스 전환은 보류하고, 기존 백엔드를 Oracle Cloud Always Free 로 다시 띄우며, 프리뷰를 핵심 기능으로 앞세운다. 첫 단계로 "내 기기 앱 화면 공유·제어" 1단계(웹)를 develop 에 넣었다 — PR #653·#654(#652), 문서 #655.** develop 최신 마이그레이션은 **V75**. 서비스는 아직 중단 상태다
+  - **방향(사용자 결정)**
+    - 디스코드·줌처럼 내 기기 화면을 웹 링크로 공유한다. 보는 사람이 조작권을 받아 제어까지 한다
+    - 범위는 컴퓨터 전체가 아니라 앱 화면 단위다(dev 브라우저 → Android 에뮬레이터 → iOS 시뮬레이터)
+    - 개편안·계획·리뷰는 아티팩트 "Qeploy 개편안"(2판)과 "Qeploy 개선 계획"에 있다
+    - 특허 청구항 내용은 출원(11/23) 전까지 공개 문서에 쓰지 않는다
+  - **#652 1단계(#653 설계, #654 구현)**
+    - `qeploy share web <url>` 이 보기 링크와 내 제어 링크를 낸다
+    - 링크마다 `<토큰>.share.qeploy.com` 오리진을 쓴다. 서버가 화면 프레임을 나눠 주고, 조작권은 한 사람이 갖는다(손님은 CLI 에서 승인)
+    - 서버 26건·CLI 185건 테스트를 더했다. 로컬 서버 + 실제 Chrome 으로 주인 조작·한글 입력·손님 승인 흐름을 실측했다
+    - 상세는 `state.md` §4.60, `api.md` §20
+  - **#649 서버 재호스팅**
+    - Oracle 계정(`danto7632`, 홈 리전 **도쿄**)을 만들었다. 서울·춘천은 무료 가입 목록에 없었다. 실측 RTT 는 서울 7ms · 도쿄 37ms · 오사카 44ms 다
+    - A1(2 OCPU·12GB)은 `Out of host capacity` 라 `deploy/oci-create-instance.sh` 가 재시도 중이다(사용자가 포기를 말할 때까지 2·12 유지)
+    - 셋업 스크립트·문서는 브랜치 `danto/oracle-hosting`(PR 전, 실서버 검증 뒤 올린다)에 있다
+    - API 주소는 `api.qeploy.com` 이다
+  - **#614 최적화**: 새 서버에 필요한 것만 지금 한다. ARM 서버라 배포 이미지 빌드는 TARGET 으로 두고(unhak 협의 코멘트 사용자 확인 대기), 서버 밖 DB 백업(#569)과 메모리·지표를 챙긴다. 나머지는 운영 재개 뒤 측정하고 정한다
+  - **포스터**(졸업작품 경진대회)
+    - 핵심기술 2번 절을 "프리뷰 (세션별 격리 · 내 기기 화면 공유)"로 바꾸고 실제 공유 화면을 넣은 초안을 만들었다
+    - 파일은 `~/Downloads/…_1112.{pptx,pdf}`, 원고는 `.agent-team/06-research/2026-11-tasks/grad-poster/src/build.py` 다
+    - 사용자 말 "다 되면 확정하자" 에 따라 아직 확정하지 않았다
+  - **다음**
+    - A1 자리를 받으면 셋업 → DNS(`api`·`*.share`) → 와일드카드 인증서 → 운영 env(`QEPLOY_DEVICE_SHARE_*`) → FE `VITE_API_URL` → `status.json`
+    - 2단계 Android 에뮬레이터(scrcpy)
+    - FE 링크 관리 화면(Dvely_FE 이슈)
+    - 11/23 특허 마감, 11/24 대회
+
+- 2026-11-09~10: **회원 탈퇴(#613)·서버 전체 컨테이너 상한과 프리뷰 SSE(#624)·성능 진단 P2 의 DB·쿼리 묶음(#625)·테스트 인프라(#645)·보존 스윕 후속(#618)을 develop 에 넣었다 — PR #637~#647.** 서비스는 여전히 중단 상태이고 main 에는 나가지 않았다. #613·#624 는 사용자 요청으로 닫았다. develop 최신 마이그레이션은 **V74**
+  - #613 탈퇴(#637·#638·#639): `GET /users/me/withdrawal`(막는 자원 조회)·`DELETE /users/me`(브라우저 로그인 전용, PAT 403). 사용자 AWS 에 살아 있는 자원(5종)이 있으면 `409 WITHDRAWAL_BLOCKED` 에 목록을 싣는다(오류 응답 중 `data` 가 있는 유일한 코드). 토큰 폐기·작업 정리·감사(ACCOUNT) 뒤 FK 순서로 지운다. 공개 엔드포인트 121개. FE 쪽은 Dvely_FE#203 에 API 요약과 약관·처리방침 고칠 자리를 코멘트로 남겼다. 남은 것: 지운 프로젝트에 CloudFront 도메인이 남으면 탈퇴가 막히고 풀 길이 없다(#595 와 같은 뿌리)
+  - #624 상한(#640·#641): 서버 전체 프리뷰 4·코딩 에이전트 2(`QEPLOY_LIMITS_GLOBAL_*`, 넘으면 `429 PREVIEW_CAPACITY_EXCEEDED` / CODE 스텝 실패). 프리뷰 SSE 프록시는 청크마다 flush(Spring 7.0.6 은 `getBody()` 가 flush 를 무시한다), 5분 타임아웃 뒤 503, MVC 비동기는 가상 스레드 상한 200·SSE 100. LOCAL DB·kaniko 컨테이너는 이 상한 밖이다
+  - #625 P2 의 DB·쿼리(#642·#643·#644): V73 `chat_messages` 인덱스를 `(chat_session_id, message_id)` 로 교체하고 LLM 대화 창을 DB 에서 자른다 / 매일 토큰 정리를 READ COMMITTED 로(다른 사용자의 회전이 잠금 대기로 실패하던 것) / 배포 이력 목록 limit 200·커서(`X-Qeploy-Next-Cursor`), 활동 로그의 `projects` 조회 5→1
+  - #645 테스트 인프라(#646): 테스트 JVM 의 Hikari `minimum-idle=1`(`build.gradle`) — 컨텍스트 8개가 MySQL 한도 151 에 붙어 있었다(최대 동시 연결 152→19). `select last_insert_id()` 를 따로 읽던 테스트 5곳을 `support/JdbcRows.insert` 로, `LastInsertIdGuardTest` 가 재발을 막는다
+  - #618 후속(#647): V74 `agent_runs.payload_purged_at` + `idx_agent_runs_retention`. 비우기는 잠그지 않는 고르기 + PK 고치기 두 문장이다. 합성 10만 행에서 매시 읽는 행 99,909→11. #646 에서 발견했다 — RC 의 잠긴 행 건너뛰기는 클러스터 인덱스 훑기에서만 일어나고, 범위 UPDATE 는 범위 바로 다음 행까지 잠그려 한다(이 PR 의 첫 버전이 CI 에서 그렇게 실패했다)
+  - 로컬 전체 빌드는 2,245건 중 `ContainerGitCredentialsHardeningTest` 4건만 실패한다(로컬 git 경로 차이, CI 통과). 테스트 DB 는 Docker `qeploy-test-mysql`(13306)
+  - **다음**: #625 나머지는 셋으로 갈린다.
+    - 운영 설정 승인 필요: `@DynamicUpdate`+binlog, `readOnlyPropagatesToServer`
+    - 측정이 먼저: 대형 컬럼 보존, 프리뷰 RSS·npm 캐시·미리 구운 이미지
+    - 코드만: docker exec 링버퍼, JGit 스트리밍, 무한히 자라는 맵 2개, 개요의 GitHub 호출 병렬화, 완료 배포 로그 캐시, 관측 지표
+    - 그 밖에 #623 PR-2(`node_modules` 제외 수신)는 unhak 조율, P0 #615 는 unhak 구역, #595. 서비스 재개 때 `binlog_format=ROW` 확인(#618·#625 의 RC 전제)
+
+- 2026-11-08: **성능 진단 P0·P1 일부를 develop 에 넣었다 — PR #630~#636.**
+  - #617: 툴 로그·실패 요약·지시문 로그에서 파일 내용과 긴 원문을 빼고(#630), `write_file` 을 archive 업로드로 써서 96KiB 넘는 파일도 쓰며 실패를 모델에게 알린다(#631)
+  - #620: 요청이 전달된 뒤의 LLM 실패는 자동 재시도하지 않고, POST 읽기 타임아웃을 번역한다(#632)
+  - #618 PR-1: 보존 스윕을 READ COMMITTED 로, 이벤트 DELETE 를 `created_at` 인덱스 범위로(V72, #633)
+  - #619: 태스크 상태 조회를 읽기 전용 트랜잭션 하나·프로젝션 1회로(#634)
+  - #623 PR-1: 결과 승인 게이트가 같은 CODE 스텝의 서버 측 검사를 다시 하지 않는다(#635)
+  - #616: 서버 정리 cron 이 코딩 에이전트 이미지를 지우지 않게 한다(#636)
+
+- 2026-11-07: **공식 연락 메일·약관·처리방침·GA 를 FE 에 올리고(Dvely_FE #199·#200 → PR #201·#202, main 배포), 성능·비용 진단 결과를 이슈로 남겼다(#614 + 하위 #615~#625). 백엔드 코드 변경 0.**
+  - 메일: Cloudflare Email Routing — `contact@`·`support@`·`privacy@`·`security@qeploy.com` → `qeploy.official@gmail.com`(인증 완료, catch-all 끔). MX 3·SPF·DKIM 이 zone 에 추가됐다. 로컬 설정의 Cloudflare 토큰에는 Email Routing 권한이 없어 대시보드로 했다
+  - `/terms`·`/privacy`: 백엔드 실제 수집 항목 기준의 약식 문서(사용자: "실제 서비스 단계가 아니니 약식으로"). 탈퇴는 "privacy@ 로 요청" 으로 적었다 → 탈퇴 API #613 / FE Dvely_FE#203. 처리방침 6항의 운영 서버 위치는 옛 운영 기준 **AWS 싱가포르** — 재호스팅 리전이 바뀌면 고친다
+  - GA4: 계정 `Qeploy`(qeploy.official), 측정 ID `G-V1KCLNVSWW`, 보존 14개월, 향상된 측정은 스크롤·동영상만, Google 신호 끔. query·hash 는 보내지 않는다(`src/lib/analytics.ts`)
+  - 진단(#614): 유휴 DB 부하는 약 72문장/분으로 병목이 아니다. P0 — kaniko 빌드 상한 없음 #615, 정리 cron 이 코딩 에이전트 이미지 삭제 #616, FE 폰트가 첫 방문 전송의 91%(Dvely_FE#146 코멘트). P1 — #617~#624, P2 묶음 #625. Rust·Wasm 은 부적합(CPU 연산 수십 ms 단위). #615·#621·#622 는 provisioning(unhak) 구역
+  - **다음**: 재개 전 P0(#615·#616) → #595. 진단 P1 은 운영 재개 후 측정(#614 §6)과 함께
+
+- 2026-11-04: **#596 — Claude Code 를 저장소 설정 없이, 그리고 실제로 파일을 쓸 수 있게 실행한다.** 작업 환경은 Mac mini 로 옮겼고 서버는 여전히 없다(로컬 실행으로 확인).
+  - 인자: `claude --bare -p --permission-mode acceptEdits --permission-prompts none --setting-sources user --max-turns 40 --no-session-persistence --max-budget-usd 3`. `--bare` 만으로는 저장소 settings 의 env 블록이 남아 `--setting-sources user` 를 같이 쓴다. dev·prod yml 기본값이 `claude,-p` 로 덮어쓰고 있던 것도 맞췄다(`CodingAgentProfileDefaultsTest`)
+  - 이미지에 bash 추가 — 없으면 Claude Code Bash 도구가 "No suitable shell found"(#242 부터 운영에서도 그랬다). 자동 허용 범위 적정성은 #570
+  - 실 CLI 통합 테스트 4건(OpenRouter 키): 수정 전 인자 4건 실패 → 수정 후 4건 통과. 실측 기록 `docs/byok-coding-agent-design.md`
+
+  **다음 세션이 볼 것**: ①#570 셸 허용 범위(eval) ②#598 `--bare` 가 CLAUDE.md 를 읽지 않는 것의 제품 영향 ③CLI 버전을 올릴 때 게이트웨이 경로 테스트는 문서에 없는 `--bare`+AUTH_TOKEN 동작에 기댄다
+
+- 2026-10-31: **서비스 일시 중단 — AWS 계정 지원이 10-30 에 끝나 FE 만 GitHub Pages 로 옮겼고(Dvely_FE #194), 백엔드는 옮길 곳이 정해지지 않아 어디에서도 서비스되지 않는다.** 10-29 항목의 "서버 이전" 은 결정 없이 기한을 넘겼다.
+  - `qeploy.com`(Cloudflare DNS only) → GitHub Pages. HTTPS 강제, `www` → apex 301. 랜딩·템플릿 화면만 동작한다. FE 쪽 중단 안내(배너·로그인 차단)와 `https://qeploy.com/status.json` 은 FE 저장소에서 올린다
+  - `qeploy.com/api/v1/...` 는 Pages 가 답한다 — GET 은 HTML 404, POST·PATCH·DELETE 는 본문 없는 405. 로그인·프로젝트·배포·도메인·MCP·CLI·GitHub App 웹훅이 모두 멈췄다
+  - 옛 운영 EC2 는 10-31 확인 기준 아직 켜져 응답한다(nginx + Spring). DNS 가 더는 가리키지 않을 뿐이다 — 데이터 백업·인스턴스 정리 여부는 사용자 결정 대기. `deploy-ec2.yml`·`deploy-ec2-dev.yml` 은 그 인스턴스가 사라지면 실패한다(손대지 않았다)
+  - #604: agent-tools client 가 API 가 아닌 응답(HTML·빈 본문)이나 연결 실패를 받으면 `<API 주소>/status.json` 을 토큰 없이 읽고 `suspended` 면 그 안내문으로 오류를 바꾼다(`SERVICE_SUSPENDED`, CLI 종료 코드 1). client·mcp 0.1.3, cli 0.1.4 — **npm 배포는 develop 머지 뒤 Actions 로 별도**. README·npm 패키지 README·이 문서·`state.md` 에 중단 안내
+
+  **다음 세션이 볼 것**: ①백엔드 호스팅 결정 — 다시 띄우면 `api.qeploy.com` 같은 별도 호스트에 두고 FE 저장소 변수 `VITE_API_URL` 변경·재배포, CORS 에 `https://qeploy.com`, GitHub App 웹훅·OAuth 콜백 주소 갱신, 그리고 `status.json` 을 `operational` 로 ②옛 EC2 데이터 백업·정리(사용자) ③재개 전까지 10-29·10-28 의 "다음 세션이 볼 것" 은 보류
 
 - 2026-10-29: **#511 P2 묶음을 develop 에 넣었다 — B11 #562 · B13 #563 · B10 #564·#565 · B7 #566 · B12 #567. refresh 토큰 HttpOnly 쿠키·프리뷰 전용 오리진은 FE 협의 과제로 이관.** 같은 날 #557(#556 대상 EC2 빌드 플래그)·#559(#558 목록 템플릿 정보)·#561(#560 기본 사용자 자동 구성 끔) 머지, #513 소급 점검(대상 5건 모두 일치, 불일치 0)으로 종료.
   - B11: 워크플로 `uses:` 18곳 커밋 SHA 고정(`WorkflowPinningTest`), Dependabot(actions·gradle·npm, develop 대상), agent-tools lock 커밋 + `npm ci --ignore-scripts`, bcpkix 1.78.1 → 1.86. 고정된 SHA 로 dev 배포 성공

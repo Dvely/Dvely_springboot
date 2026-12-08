@@ -9,7 +9,8 @@
 - 제품 기준: `.notion/prd.md` (§15.2는 2026-07-18 사용자 확정으로 예외 개정, §2.23 참고)
 - 구현 기준: 현재 Spring Boot 코드, Flyway migration, 테스트
 - 테스트 결과: **이번 갱신(2026-10-20)에서는 전체 테스트를 다시 집계하지 않았다.** 마지막 집계는 PR #114 머지 시점(2026-08-15)의 통합 main 737/737이다(직전 기준 710 대비 +27 — §2.30 게이트웨이 인가(+16)·§2.31 서브리소스 인가·CORS 수정(+5)·§2.32 빌드 base 흡수(+5)·§2.33 CDN beacon 차단(+1) 신설분). Flyway는 V1~V66 연속(`ls src/main/resources/db/migration | sort -V`, 2026-10-20 확인 — V66은 §4.36)
-- 현재 공개 API: 117개(2026-10-20 재집계, 방식은 `api.md` §1과 동일). 직전 기록 94개(PR #104 시점) 이후의 증가분과 모듈별 내역은 `api.md` §1에 있다. 2026-09-28 이후로는 엔드포인트 수가 바뀌지 않았다
+- 현재 공개 API: 136개(2026-11-30 재집계 — 코딩 에이전트 기본 스킬 `GET·PUT /agent/skills` +2 #725, §4.89. 나머지 +10 은 11-12 이후 이 줄에 반영되지 않았던 것). 그 전 124개(2026-11-12 — 내 기기 프리뷰 공유 +3 #652, §4.60). 그 전 121개(2026-11-09 재집계, 방식은 `api.md` §1과 동일 — 회원 탈퇴 +2 #613, 결과 승인 반영 범위 +1 #532). 직전 기록 94개(PR #104 시점) 이후의 증가분과 모듈별 내역은 `api.md` §1에 있다
+- **운영 상태(2026-10-31): 서비스 일시 중단.** 2026-10-30 AWS 지원 종료로 FE 는 GitHub Pages 로 옮겼고(Dvely_FE #194) 백엔드는 어디에서도 서비스되지 않는다. `qeploy.com/api/v1/...` 는 Pages 의 HTML 404(쓰기는 405)라 이 문서의 "한 것" 은 **코드 기준**이며 지금 운영에서 동작하지 않는다. agent-tools 는 `status.json` 의 중단 안내를 오류로 보인다(#604). 경과와 다음 할 일은 `ROADMAP.md` 1절 2026-10-31 항목
 - 단위 작업 백로그와 우선순위 SSOT는 `.notion/ROADMAP.md`이다. 이 문서는 기능별 완료 여부를, ROADMAP.md는 다음에 무엇을 어떤 순서로 할지를 다룬다.
 
 이 문서는 항목을 세 종류로 구분한다.
@@ -31,6 +32,7 @@
 - GitHub App 설치 callback
 - GitHub App User Token 저장과 재인증 URL
 - 내 프로필 및 GitHub App 연결/만료 상태 조회
+- 회원 탈퇴와 탈퇴 가능 여부 조회 — 사용자 AWS 에 자원이 남으면 409 와 목록, 없으면 런 취소·컨테이너 정리·데이터 삭제·토큰 폐기·감사 한 줄(#613, §4.52)
 - GitHub token과 주요 secret의 AES-GCM 암호화 저장
 
 ## 2.2 프로젝트와 GitHub 저장소
@@ -562,7 +564,9 @@ CHAT Agent 와 `ChatAgentService` 는 완료(§2.14). 남은 것:
 설정 저장(4개 provider-중립 enum)과 INFRA_OPERATION standalone 승인 완료(§2.19).
 
 - ~~실제 AWS/GCP 프로비저닝 연결~~ → **완료.** §3.11 참고
-- **tier↔인스턴스 매핑 — 미구현**(예: MEDIUM ↔ t3.medium/e2-medium)
+- ~~tier↔인스턴스 매핑~~ → **AWS 완료(#597).** `AwsComputeTierTable` 한 곳에 `MICRO`→t3.micro, `SMALL`→t3.small, `MEDIUM`→t3.medium, `LARGE`→t3.large 를 둔다. 서버 생성에서 `instanceType` 을 비우면 적용된 인프라 설정의 등급으로 띄우고(요청값이 우선, 설정이 없거나 웹 전용 서버면 t3.micro), 승인 요약에 출처(요청 지정·인프라 설정 등급·기본값)를 적는다. 비용 추정의 AWS SERVER 행도 같은 표에서 읽어 둘이 갈라지지 않는다(테스트로 묶음)
+  - GCP 매핑과 ARM(Graviton, #580)은 미구현. 아키텍처·스토리지·네트워크 설정은 여전히 비용 추정에만 쓰인다
+  - 실행 중 서버의 사양 변경은 범위 밖(§3.12)
 - 오토스케일링/로드밸런서/DB 설정(BI-125~127)은 `BACKLOG_STATUS.md` Removed 에 따라 범위 밖
 
 ## 3.11 AWS/GCP 실제 배포 — **대부분 완료**
@@ -589,6 +593,8 @@ CdnDeletionReaper
 ## 3.12 비용/운영 확장 — **미구현 (선행 조건은 이미 충족됐다)**
 
 - **provider 가격 API 연동 — 미구현.** 지금은 정적 코드 상수 가격표(§2.21)
+  - 정적 가격표는 근사치다. 실제 가격은 사용자가 연결한 계정의 리전마다 다르며, 리전별 가격은 별도 과제다
+  - AWS SERVER 행은 #597 부터 서버 생성과 같은 표(`AwsComputeTierTable`)에서 읽는다. 금액(8.50/17/34/68)과 `priceTableVersion` 은 바꾸지 않았다
 - **예산 초과 알림/경고 발송 — 미구현.** `BudgetStatus` 로 상태만 계산하고 알림 채널이 없다
 - **서버 스펙 변경(RESOURCE_SCALING/AUTOSCALING_CHANGE) 실행 — 미구현.** §2.22 에서 감지·거부만
 - **미사용 리소스 정리(RESOURCE_CLEANUP) 실행 — 미구현.** 같음
@@ -1043,6 +1049,7 @@ Docker preview 성공률, 배포 성공률, build 실패 해결률, Agent intent
 - ~~**CODE 스텝 배선 미완**~~ **(2026-09-11 배선 완료, Issue #325)**: 원래 문제는 이랬다 — `CodeAgentService` 의 루프는 이미 떠 있는 프리뷰 컨테이너 안에서 툴을 돌리는데, 코딩 에이전트는 자기 컨테이너에 호스트 체크아웃을 마운트한다. 워크스페이스 모델이 달라 다리를 놓는 것이 별도 단위다. 그때까지 CODE 스텝은 해당 제공자를 거절한다.
 - **SRS FR-4(등록 시 키 유효성 실검증) 보류**: 실검증은 사용자 키를 기존 HTTP 클라이언트에 흘려야 하는데, 그 클라이언트들은 배포 키(`AiProperties`)에 묶여 있고 병렬 작업의 핫파일이다. 설계에서 "기존 HTTP 클라이언트 BYOK" 를 후속으로 분리해 둔 것과 같은 이유로 함께 미룬다.
 - ~~CLI 비대화 인자 실측 미완~~ → **실측 완료(2026-09-05)**. 이미지를 빌드해 실제로 돌려 확인했다(Claude Code 2.1.260 · codex-cli 0.153.2). `claude -p` · `codex exec` 는 맞았으나 **Codex 인증 방식이 틀려서 코드를 고쳤다** — `codex exec` 는 `OPENAI_API_KEY` 를 읽지 않고(401 Missing bearer) `codex login --with-api-key`(stdin) 선행이 필요하다. 러너에 로그인 단계 + stdin 지원을 추가하고, 로그인 실패 시 에이전트를 돌리지 않고 즉시 반환하도록 했다. `codex exec` 가 git 저장소 밖을 거부하는 것도 확인(워크스페이스가 clone 이라 자연 통과, `--skip-git-repo-check` 는 기본값에 넣지 않음).
+- **Claude Code 실행 인자 정리(2026-11-04, #596)**: `claude -p` 는 저장소의 훅·env 블록·`.mcp.json` 을 신뢰 확인 없이 실행하고 쓰기를 전부 거부했다. 지금은 `claude --bare -p --permission-mode acceptEdits --permission-prompts none --setting-sources user --max-turns 40 --no-session-persistence --max-budget-usd 3`(dev·prod yml 기본값도 같게 — 예전엔 yml 이 `claude,-p` 로 덮어써 코드 변경이 배포에 안 닿았다). 이미지에 bash 추가 — 없으면 Claude Code Bash 도구가 "No suitable shell found" 로 죽는다(#242 부터 운영에서도). 실측 기록 `docs/byok-coding-agent-design.md`.
 - **Codex 경로 end-to-end 검증 완료(2026-09-05)**: 사용자가 넣어준 유효 OpenAI 키로 `codex login`(stdin) → `codex exec --model gpt-5.6-luna` → exit 0, 에이전트 응답 "OK". 모델은 별도 설정(`qeploy.coding-agent.codex.model`)으로 빼고 기본값을 최저 등급 `gpt-5.6-luna`로 잡았다(같은 프롬프트 실측: luna 9,692 vs CLI 기본 sol 11,203 토큰, 답 동일).
 
 **배선(2026-09-11)** — `CodingAgentWorkspaceBridge` 가 두 워크스페이스 모델을 잇는다. 프로젝트를 컨테이너 밖 호스트 디렉터리로 꺼내고, 에이전트가 거기서 고치고, 되돌려 넣는다.
@@ -1072,7 +1079,7 @@ Docker preview 성공률, 배포 성공률, build 실패 해결률, Agent intent
 - `apitoken` 도메인(V60). **해시만 저장**하고 평문은 발급 응답에서 1회만 노출한다 — §4.21 의 BYOK 키와 달리 벤더에 전달할 일이 없어 비교만 하면 된다.
 - 기존 `JwtAuthenticationFilter` 가 `qp_` 접두사로 분기. 기존 JWT 경로는 테스트로 불변을 고정했다.
 - 스코프는 HTTP 메서드로 강제(READ 는 GET 만, 변경 메서드는 403).
-- **WRITE 도 모든 쓰기가 아니다(Issue #453, 2026-10-15).** PAT 로 통과하는 쓰기는 허용 목록 다섯 개뿐이다 — 배포 생성(`POST /projects/{id}/deployments`)·재시도(`POST /deployments/{id}/retry`), 환경변수 추가(`POST /projects/{id}/environment-variables`)·수정(`PATCH .../environment-variables/{variableId}`), 도메인 추가(`POST /projects/{id}/domains`). 나머지 쓰기(승인 결정, 토큰 발급·폐기, AI 키, 클라우드 연결, 삭제 등)는 403 "이 작업은 개인 액세스 토큰으로 할 수 없습니다". 브라우저 JWT 는 영향이 없다
+- **WRITE 도 모든 쓰기가 아니다(Issue #453, 2026-10-15).** PAT 로 통과하는 쓰기는 허용 목록 일곱 개뿐이다 — 배포 생성(`POST /projects/{id}/deployments`)·재시도(`POST /deployments/{id}/retry`), 환경변수 추가(`POST /projects/{id}/environment-variables`)·수정(`PATCH .../environment-variables/{variableId}`), 도메인 추가(`POST /projects/{id}/domains`), 내 기기 공유 만들기(`POST /device-shares`)·끝내기(`DELETE /device-shares/{id}`, #652). 나머지 쓰기(승인 결정, 토큰 발급·폐기, AI 키, 클라우드 연결, 삭제 등)는 403 "이 작업은 개인 액세스 토큰으로 할 수 없습니다". 브라우저 JWT 는 영향이 없다
   - 그 전에는 WRITE PAT 가 브라우저와 같은 권한이었다. "승인·삭제는 에이전트에 노출하지 않는다"가 MCP 가 도구를 안 만든 것으로만 지켜졌고, 셸이 있는 에이전트는 저장된 토큰으로 승인을 스스로 누르거나 PAT 로 PAT 를 재발급할 수 있었다
   - 거부 목록이 아니라 **허용 목록**이다(`JwtAuthenticationFilter.PAT_WRITABLE`, `METHOD 경로` 정규식). 새 엔드포인트는 누군가 열기 전까지 닫혀 있다. `agent-tools/packages/client` 의 쓰기 호출이 목록 밖으로 나가면 `JwtAuthenticationFilterTest` 가 깨진다 — 에이전트에 쓰기를 새로 열 때는 이 목록에 한 줄을 더한다
   - **미실측**: dev/운영에서 실제 WRITE PAT 로 403 을 확인하지는 않았다(사용자 토큰 필요 — `ROADMAP.md` 2026-10-20 "남은 것")
@@ -1134,6 +1141,8 @@ Docker preview 성공률, 배포 성공률, build 실패 해결률, Agent intent
 6. **Connector/J 는 기본값에서 "바뀐 행" 이 아니라 "조건에 맞은 행" 수를 돌려준다**(`useAffectedRows=false`). 보존 스윕의 `UPDATE ... WHERE x IS NOT NULL` 에서 그 조건은 장식이 아니라 **반복 종료 조건**이다 — 없으면 이미 비운 행이 계속 매칭돼 무한 루프가 된다.
 
 7. **`SIGNAL` 은 준비문 안에서 지원되지 않는다**(ERROR 1295). 마이그레이션에서 조건부로 실패시키며 메시지를 남기려면 존재하지 않는 테이블 이름에 사유를 담는 우회가 필요하다(V62 의 안전 게이트).
+
+8. **(#618 추가) 보존 스윕을 기본 격리(REPEATABLE READ)로 돌리면 검사한 행 전부에 next-key 잠금이 걸린다.** 실측(런 10만·이벤트 60만): 비우기 배치 하나가 agent_runs 잠금 71,814개를 쥐었고, 그동안 실행 중 태스크의 완료 UPDATE(RUNNING→DONE)가 Lock wait timeout 으로 실패했다. `AgentRunRetentionStore` 두 메서드는 이제 READ COMMITTED 로 돈다(잠금 1,001개, 같은 UPDATE 0.65ms). 전제는 binlog ROW(MySQL 8.0 기본). 이벤트 DELETE 는 `created_at < cutoff` 조건과 `idx_agent_run_events_created` 로 범위만 읽는다 — 이벤트 자신도 보존 기간을 넘겨야 지운다(경계의 몇 건은 다음 스윕).
 
 ### 되돌리는 법
 
@@ -1484,7 +1493,7 @@ SSE(`/agent/tasks/{id}/events/stream`)를 보던 브라우저가 떠나면 Sprin
 결과 승인은 preview 전체를 main 에 merge 한다. 그래서 이번 작업 외의 변경(다른 작업, 이전에 거절한 작업, 사람이 직접 올린 커밋)도 함께 들어가는데, 승인 화면은 이번 작업의 diff 만 보여 줬다.
 
 - `GET /approvals/{id}/result-scope` 가 `main...preview` 를 GitHub 비교로 계산해 파일·커밋별 출처(`THIS_TASK`·`PREVIOUSLY_REJECTED`·`OTHER`·`UNKNOWN`)와 서버 문구를 준다
-- **"이번 작업의 커밋"과 "거절 REVERT 커밋"은 서버가 push 하며 남긴 기록(V70 `server_pushed_commits`)과 sha 가 맞을 때만 그렇게 본다.** 커밋 메시지는 저장소에 push 할 수 있는 누구나 쓸 수 있어서, 메시지만 믿으면 다른 변경을 "이번 작업"으로 보이게 하거나 가짜 되돌림 커밋으로 앞의 커밋을 목록에서 숨길 수 있다. 메시지의 `Qeploy Agent task <taskId>` 는 경고가 커지는 쪽(다른 작업·거절된 작업)으로만 쓴다. 기록은 별도 트랜잭션의 보조 경로라 실패해도 push 를 막지 않고, 빠지면 그 커밋이 `UNKNOWN` 으로 보인다
+- **"이번 작업의 커밋"과 "거절 REVERT 커밋"은 서버가 push 하며 남긴 기록(V70 `server_pushed_commits`)과 sha 가 맞을 때만 그렇게 본다.** 커밋 메시지는 저장소에 push 할 수 있는 누구나 쓸 수 있어서, 메시지만 믿으면 다른 변경을 "이번 작업"으로 보이게 하거나 가짜 되돌림 커밋으로 앞의 커밋을 목록에서 숨길 수 있다. 메시지의 태스크 id(트레일러 `Qeploy-Task: <taskId>` — §4.91, 그 전 커밋은 제목의 `Qeploy Agent task <taskId>`)는 경고가 커지는 쪽(다른 작업·거절된 작업)으로만 쓴다. 기록은 별도 트랜잭션의 보조 경로라 실패해도 push 를 막지 않고, 빠지면 그 커밋이 `UNKNOWN` 으로 보인다
 - 그래서 서버 측 git 플래그가 꺼진 환경(컨테이너 push)에서는 이번 작업의 커밋도 기록이 없어 `UNKNOWN` 으로 보이고, 문구가 "이번 작업 외의 변경도 함께"로 과하게 경고한다. 틀리는 방향이 경고 쪽이라 그대로 둔다
 - 계산 실패는 오류가 아니라 200 + `scopeState: UNAVAILABLE` 이다. 승인·거절은 막지 않는다. 재인증만 403 으로 올린다
 - 결정할 때(승인은 미룬 push 뒤·merge 전, 거절은 되돌리기 전) 범위를 `project_changes.decided_scope` 에 남긴다. 결정 뒤에는 다시 계산하지 않는다. 남기기 실패는 결정을 막지 않는다(그때 `decidedSnapshot.scope = null`)
@@ -1597,6 +1606,616 @@ SSE(`/agent/tasks/{id}/events/stream`)를 보던 브라우저가 떠나면 Sprin
 - `WorkLogContext` 가 진입점(`AgentPlanExecutor.execute`·`AsyncDecisionRunner.decideAndSubmit`·`DeploymentCommandService.executeQueued`)에서 MDC `taskId`·`deploymentId` 를 심고, 닫을 때 이전 값으로 되돌린다(풀 스레드 재사용). 실패 처리 로그까지 덮도록 catch 바깥에서 연다
 - 콘솔 패턴(`logging.pattern.level`): `WARN [requestId] task=… ` / `deploy=…`. 값이 없으면 아무것도 붙지 않는다
 - JSON 로그는 Spring Boot 기본 기능으로 켠다: `LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs`(또는 `logstash`). MDC 키가 필드(`taskId`·`deploymentId`·`requestId`)로 실린다(실측). 기본은 사람이 읽는 텍스트 그대로다
+
+## 4.52 회원 탈퇴 (Issue #613, PR #637·#638, 2026-11-09)
+
+처리방침(Dvely_FE #201)이 약속한 "탈퇴하면 지체 없이 파기" 를 코드로 지킨다. 그 전에는 탈퇴 API 가 없었고, `users` 를 가리키는 FK 대부분에 CASCADE 가 없어 운영자가 손으로 지우는 것도 FK 위반으로 막혔다. API 계약은 `api.md` §4.2.
+
+- **엔드포인트**: `GET /api/v1/users/me/withdrawal`(막는 자원 조회) · `DELETE /api/v1/users/me`(탈퇴). 새 패키지 `withdrawal` 에 격리했다
+- **막는 자원**(`LiveResource`, 소프트 삭제한 프로젝트 것 포함): 서버(EC2·EIP) · RDS/Docker DB · CloudFront 도메인 · 끝나지 않은 CloudFront 정리 작업 · 대기·진행 중 배포. 있으면 `409 WITHDRAWAL_BLOCKED` 와 목록(`data.liveResources`)을 돌려주고 아무것도 건드리지 않는다
+- **순서**(`UserWithdrawalFacade`): 자원 확인 → 끝나지 않은 런 취소 → 사용자 라벨 컨테이너·프리뷰 테스트 DB 컨테이너 제거 → 한 트랜잭션(사용자 행 잠금 → 자원 재확인 → 삭제 → 이 요청의 access jti 블랙리스트) → 컨테이너 재정리 → 감사 `USER_WITHDRAWN`
+  - 런 취소가 삭제보다 먼저인 이유: 실행기는 단계마다 `TaskStore.isCancelled` 를 읽는데 런 행이 없으면 false 라, 지운 뒤에는 멈출 수 없다
+  - 도커 정리는 최선 노력이다. 실패해도 탈퇴는 진행하고 회원 번호·컨테이너 id 를 WARN 으로 남긴다
+  - 감사 기록은 커밋 뒤에 쓴다 — 삭제가 그 사용자의 감사 기록을 지우기 때문이다
+- **삭제**(`UserWithdrawalStore`): 23개 테이블을 FK 순서로 지우고 9개는 부모의 CASCADE 로 함께 지워진다. `audit_logs`·`llm_usage` 는 익명화가 아니라 **삭제**다(`resource_id`·`detail` 에 저장소 이름 같은 식별자가 실린다). `webhook_deliveries` 는 payload 의 `repository.full_name` 으로 찾는다
+- **남기는 것**: 감사 한 줄 — `ACCOUNT`/`USER_WITHDRAWN`, 회원 번호만(프로젝트·자원·`detail` 없음). 회원 번호를 사람과 잇던 사용자 행은 이미 지워졌고, 이 한 줄도 다른 감사 기록처럼 180일 뒤 지워진다. GitHub 저장소·AWS 자원·GitHub App 설치는 사용자 소유라 지우지 않는다
+- **PAT 차단**: `JwtAuthenticationFilter.PAT_WRITABLE` 에 넣지 않아 필터가 403 으로 막고, 컨트롤러가 `qp_` 토큰을 한 번 더 막는다
+- **⚠️ 새 테이블을 만들 때**: 사용자·프로젝트·태스크·대화·클라우드 연결을 가리키는 테이블(FK 든 같은 이름의 컬럼이든)이면 `UserWithdrawalStore.STEPS` 나 `CASCADED_TABLES` 에 넣어야 한다. 빠뜨리면 `UserWithdrawalCoverageTest` 가 실제 스키마를 읽어 실패한다. FK 가 있는데 빠뜨리면 탈퇴 자체가 FK 위반으로 실패한다
+- **테스트(실 MySQL)**: `UserWithdrawalServiceTest`(두 사용자에게 32개 테이블의 행을 심고 한 사람만 탈퇴 → 그 사람 행 0건·다른 사람 그대로·같은 GitHub id 의 사용자 없음), `UserWithdrawalCoverageTest`, `UserWithdrawalFacadeTest`(순서·롤백·도커 실패·중복 요청), `UserWithdrawalEndpointTest`(보안 필터부터 — 탈퇴 뒤 같은 토큰 401, 409 본문, PAT 403)
+
+남은 것:
+
+- **삭제한 프로젝트의 CloudFront 도메인은 사용자가 풀 수 없다.** 프로젝트 삭제가 도메인을 정리하지 않고, `DELETE /domains/{id}` 는 `findByIdAndOwnerUserIdAndDeletedFalse` 라 404 다. AWS 콘솔에서 지워도 도메인 행이 남아 탈퇴를 계속 막는다. 서버(`POST /servers/{id}/terminate`)와 DB(`DELETE /databases/{id}`)는 소유권 확인이 삭제 여부를 보지 않아 목록의 id 로 끌 수 있다. #595 PR-1(§4.67)은 서버·DB·배포만 막으므로 이 경우는 남는다
+- 다른 기기의 access 토큰은 jti 를 몰라 폐기하지 못한다. 만료(기본 1시간)까지 인증은 통과하지만 사용자 행이 없어 할 수 있는 일이 없다
+- GitHub App 설치는 사용자가 GitHub 에서 직접 해제해야 한다. 그 전까지 들어오는 웹훅은 처리할 프로젝트가 없고 7일 보존 정리로 지워진다
+- S3 정적 사이트 버킷은 DB 에 기록이 없어 막는 자원으로 세지 않는다
+- FE 탈퇴 화면은 Dvely_FE #203. 처리방침 4·7항과 약관 제11조의 "메일로 요청" 문구는 그 화면과 함께 바꾼다
+
+## 4.53 서버 전체 프리뷰·코딩 에이전트 상한 (Issue #624 PR-1)
+
+- 상한이 사용자당 런 2·프리뷰 3뿐이라 사용자가 늘면 컨테이너 합이 얼마든지 커졌다. 그래서 동시성으로 서버 사양을 역산할 수 없었다(#614 진단 14번)
+- `qeploy.limits.global.max-live-previews`(기본 4) — 모든 사용자의 ACTIVE·PROVISIONING 프리뷰를 센다. `PreviewCapacity` 가 사용자 상한 다음에 본다. 서버가 찼으면 끝난 작업의 프리뷰를 사용자와 상관없이 오래 안 본 순서로 닫고, 그래도 없으면 `429 PREVIEW_CAPACITY_EXCEEDED`. 저장 뒤 다시 세어 동시 요청의 초과를 되돌리는 것도 사용자 상한과 같다
+- `qeploy.limits.global.max-coding-agent-containers`(기본 2) — `CodingAgentCapacity`(프로세스 안 세마포어). `CodingAgentWorkspaceBridge` 가 작업 공간을 꺼내기 전에 자리를 잡고 에이전트 컨테이너가 끝나면 바로 돌려준다. 자리가 없으면 기다리지 않고 거절한다 → CODE 스텝 FAILED + 같은 문장 `TASK_FAILED`. `CodeAgentService` 가 이 예외를 빌드 실패 분석으로 흘리지 않고 그대로 올린다
+- 사용자별 코드와 나눈 이유: FE 는 `PREVIEW_LIMIT_EXCEEDED` 에 "쓰지 않는 프리뷰를 닫으면 자리가 생깁니다" 를 붙인다(`Dvely_FE src/lib/apiErrorGuide.ts`). 서버 전체 상한은 아무것도 띄우지 않은 사용자에게도 걸린다. 새 코드는 FE 가 모르는 코드라 서버 문장만 보인다
+- 기본값은 #614 의 잠정 사양(RAM 8 GiB) 기준이다. 메모리 상한 합은 프리뷰 4 × 1 GiB + 코딩 에이전트 2 × 2 GiB. 서버를 바꾸면 env `QEPLOY_LIMITS_GLOBAL_*` 로 같이 고친다
+- 테스트: `GlobalPreviewLimitEndpointTest`(보안 필터 + 실 MySQL, 상한 2 에서 세 번째 사용자 429·컨테이너를 띄우지 않음, 셋이 동시에 열어도 살아 있는 세션 2 이하), `PreviewCapacityTest`(서버 전체 거절·남의 끝난 작업 회수·사용자 상한 우선·confirm 되돌림), `CodingAgentCapacityTest`, `CodingAgentWorkspaceBridgeTest`(거절 시 아무것도 안 건드림·재설치 전에 반납·실패해도 반납), `CodeAgentServiceTest`
+- 남은 것: 프리뷰 테스트 DB(LOCAL) 컨테이너와 kaniko 빌드 컨테이너는 서버 전체 상한에 들지 않는다. 프리뷰 SSE 프록시의 스레드 상한·타임아웃은 #624 PR-2
+
+## 4.54 프리뷰 SSE 프록시 — 실시간 전달·5분 타임아웃·스레드 상한 (Issue #624 PR-2)
+
+실제 톰캣과 실제 소켓으로 잰 고치기 전 상태(`PreviewEventStreamIntegrationTest` 와 같은 하네스):
+
+- **이벤트가 실시간으로 가지 않았다.** 업스트림은 0.2초마다 보내는데 브라우저에는 스트림이 끝날 때 응답 헤더와 함께 한 덩어리로 도착했다. Spring Framework 7.0.6 부터 `ServletServerHttpResponse.getBody()` 가 `StreamUtils.nonFlushing` 으로 감싼 스트림을 주므로(`spring.http.response.flush.enabled` 를 켜지 않는 한) `StreamingResponseBody` 안의 `out.flush()` 가 아무것도 하지 않는다. 부트 4.0.5(=Framework 7.0.6)를 처음부터 썼으므로 이 프록시는 이 스택에서 실시간으로 흐른 적이 없었을 것이다. 기존 단위 테스트는 메모리 버퍼에 쓰기만 해서 드러나지 않았다
+- **30.6초에 끊겼다.** `spring.mvc.async.request-timeout` 이 없어 톰캣 기본값. 끊길 때마다 `GlobalExceptionHandler` catch-all 이 `AsyncRequestTimeoutException` 을 스택과 함께 ERROR 로, `DefaultHandlerExceptionResolver` 가 WARN 두 줄을 남겼다 — 열린 프리뷰 SSE 하나가 30초마다 ERROR 하나
+- **스트림마다 플랫폼 스레드가 상한 없이 생겼다.** `AsyncConfig` 에 실행기가 여럿이라 부트의 `applicationTaskExecutor` 가 만들어지지 않아 MVC 기본 `MvcAsync`(`SimpleAsyncTaskExecutor`)를 썼다
+
+고친 것:
+
+- 컨트롤러가 `HttpServletResponse::flushBuffer` 를 넘기고 프록시가 덩어리마다 그것을 부른다. 전역 속성으로 flush 를 되살리지 않은 이유는 영향 범위다(모든 메시지 변환기의 flush 가 다시 네트워크로 나간다)
+- `spring.mvc.async.request-timeout` 기본 5분(env `QEPLOY_PREVIEW_EVENT_STREAM_TIMEOUT`). 이 값을 쓰는 비동기 요청은 프리뷰 SSE 뿐이다(에이전트 SSE 는 `SseEmitter` 에 5분을 직접 준다). 클라이언트가 떠났는데 업스트림이 조용해 알아채지 못한 스트림이 자리를 쥐는 최대 시간이기도 하다
+- `GlobalExceptionHandler` 가 `AsyncRequestTimeoutException` 을 DEBUG 한 줄로 받는다. 아직 쓰지 않은 응답이면 503 만 남긴다
+- `MvcAsyncConfig` — MVC 비동기 실행기를 가상 스레드 + 상한 200(`qeploy.web.async.max-concurrent`) + 넘치면 거절로 둔다(`agentEventExecutor` 와 같은 모양, 종료 때 인터럽트)
+- `PreviewEventStreamLimiter` — 프리뷰 SSE 동시 스트림 상한 100(`qeploy.preview.event-stream.max-concurrent`). **업스트림에 연결하기 전에** 자리를 잡고 없으면 503. 실행기 상한만으로는 안 되는 이유: 프록시는 업스트림에 먼저 연결한 뒤 본문을 실행기에 넘기므로, 실행기가 거절하면 이미 연 업스트림 연결을 닫을 곳이 없다. 그래서 이 상한은 실행기 상한보다 작아야 하고 기동 때 확인한다
+- 측정(고친 뒤, 기본 5분): 1초 간격 이벤트가 0.14·1.1·2.1·3.1초…에 하나씩 도착했고 45초에도 열려 있었다. 클라이언트가 떠나자 업스트림 연결도 닫혔다
+- 테스트: `PreviewEventStreamIntegrationTest`(실제 톰캣 — 실시간 도착, 설정한 타임아웃에 조용히 끝나고 업스트림·자리가 돌아옴, 상한 초과는 503 이고 컨테이너에 연결하지 않음, MVC 실행기가 가상 스레드), `PreviewGatewayServiceTest`(덩어리마다 응답 flush, 상한 503·자리 반납), `GlobalExceptionHandlerTest`
+
+## 4.55 대화 메시지 인덱스 교체와 LLM 대화 창 DB 절단 (Issue #625 PR-1, V73)
+
+- **인덱스 교체(V73)**: `chat_messages` 의 `idx_chat_messages_task (chat_session_id, task_id)` 를 `idx_chat_messages_session_message (chat_session_id, message_id)` 로 바꿨다. 새 것을 먼저 만들고 옛 것을 지운다(FK `fk_chat_messages_session` 을 받칠 인덱스가 비지 않게)
+  - V61 이 단일 `(chat_session_id)` 를 지운 뒤로 대화를 읽을 때마다 filesort 였다. 옛 인덱스는 task_id 순서라 쓴 순서를 주지 못한다
+  - 더하기만 하면 옵티마이저가 여전히 옛 인덱스를 골라 정렬했다(실측). 옛 인덱스로 거르는 쿼리는 없었다 — 하는 일은 FK 받침뿐이었다
+- **정렬을 `chat_session_id, message_id` 로 쓴다**(`SpringDataChatMessageRepository`). 대화 id 는 조건으로 고정돼 의미는 같다. `ORDER BY message_id LIMIT n` 이면 옵티마이저가 PK 를 골라 커서부터 훑으며 이 대화의 행을 찾는데, 대화가 쉬었다 이어지면 그 사이 다른 대화가 쓴 행을 전부 읽었다. 앞에 대화 id 를 두면 PK 가 그 순서를 줄 수 없어 대화 인덱스를 범위로 읽는다
+- **LLM 대화 창을 DB 에서 자른다**(`AgentMessageService`). 요청마다 대화 전체를 읽어 자바에서 잘랐다 — 비용이 대화 길이에 비례했다. 이제 마지막 `ConversationWindow.MAX_TURNS`(20)건만 읽는다(`ORDER BY ... DESC LIMIT 20`). 창은 뒤에서부터 20턴이라 결과는 같다. 계획 경로(사용자 발화만)는 역할 조건도 쿼리로 옮겼고, 지난 요청마다 결과를 묻는 조회도 창 밖 발화에는 더 나가지 않는다
+- 대화 전체를 한 번에 읽는 저장소 메서드(`findAllByConversationIdOrderByCreatedAtAsc`)는 호출처가 이 둘뿐이라 없앴다
+
+실측(EXPLAIN ANALYZE, 임시 테이블 — 22,500행 중 한 대화 2,500행):
+
+| 질의 | 전 | 후 |
+|---|---|---|
+| 대화 전체 목록 | 옛 인덱스 + 정렬 2,500행 | 새 인덱스, 정렬 없음 |
+| 대화가 쉬었다 이어진 뒤 커서 페이지 50건 | PK 범위 20,050행·4.9ms | 새 인덱스 범위 50행·0.05ms |
+| LLM 창(뒤에서 20건) | 대화 전량을 읽어 자바에서 자름 | 새 인덱스 역순 20행 |
+
+- 테스트: `ChatMessageWindowQueryIntegrationTest`(실 MySQL — 창이 마지막 N건을 쓴 순서로, 사용자 창은 사용자 발화만, 쉬었다 이어진 페이지, Hibernate 가 보낸 SQL 의 계획이 새 인덱스·정렬 없음, 보낸 SQL 의 정렬이 대화 id 부터), `AgentMessageServiceTest`(DB 에 창 크기만 묻는다), `SchemaOptimizationTest`(새 인덱스·옛 인덱스 제거·FK 받침)
+- 정렬은 계획이 아니라 보낸 SQL 로 고정했다. 공유 테스트 DB 의 통계로는 `ORDER BY message_id` 에도 옵티마이저가 대화 인덱스를 고르기도 해 계획만으로는 회귀를 놓친다(변이로 확인)
+
+## 4.56 토큰 정리가 다른 사용자의 회전·로그인을 막지 않게 (Issue #625 PR-2)
+
+- 매일 03:00 `TokenCleanupScheduler` 의 `deleteRevoked`(`DELETE ... WHERE revoked = true`)는 `revoked` 에 인덱스가 없어 `refresh_tokens` 전체를 훑는다. 기본 격리(REPEATABLE READ)에서는 훑은 행과 틈을 **커밋까지 전부** 잠근다 — 정리 전체가 트랜잭션 하나라 PAT 정리까지 끝나야 풀린다
+- 실측(2만 행 중 1.5만 폐기, 정리를 커밋 전 4초 쥠): 다른 사용자의 회전 UPDATE 가 잠금 대기 2초로 **실패**했고, 로그인 INSERT 는 정리가 끝날 때까지 섰다
+- 정리 트랜잭션을 READ COMMITTED 로 돌린다. 조건에 맞지 않는 행의 잠금을 바로 놓고 틈은 잠그지 않아 같은 측정에서 회전 12ms·로그인 8ms. 전제는 binlog ROW(MySQL 8.0 기본) — #618 의 에이전트 런 보존 스윕과 같다
+- 재 본 다른 길: `revoked` 인덱스(회전마다 옛 행이 폐기돼 대개 다수라 거르는 몫이 작다), 폐기할 때 `expires_at` 을 당겨 만료 경로(인덱스 범위)로 합치기(같은 측정에서 효과는 같았다. 다만 `expires_at` 의 뜻이 바뀌고 기존 행을 고치는 데이터 마이그레이션이 필요하다)
+- 테스트: `TokenCleanupLockingIntegrationTest` — 실제 정리 메서드의 트랜잭션을 리프레시 토큰을 지운 뒤(마지막 단계인 만료 PAT 삭제)에서 붙잡아 두고, 다른 커넥션에서 잠금 대기 2초로 회전·로그인. 기본 격리로 되돌리면 "Lock wait timeout exceeded" 로 실패한다
+
+## 4.57 배포 이력 목록 상한·커서와 활동 로그의 소유권 확인 1회 (Issue #625 PR-3)
+
+- **배포 이력 목록**(`GET /projects/{projectId}/deployments`)이 전량이었다(100건 응답 179KB). 이제 `limit` 기본·최대 200 + `X-Qeploy-Next-Cursor`/`after` 다(승인·도메인·변경 목록과 같은 규칙, `CursorPaging`). 본문은 예전과 같은 배열이다
+  - 정렬 키가 `(triggered_at, history_id)` 둘이라 커서는 이력 id 로 받되 그 행의 `triggered_at` 과 함께 비교한다. id 만으로 자르면 같은 초의 행을 건너뛰거나 시각과 id 순서가 다른 행을 잃는다(테스트로 확인). 커서 행은 같은 프로젝트에서만 찾는다
+  - limit 를 안 받는 호출(개요·활동 로그·운영 에이전트)도 최신 200건이다. 이들은 앞쪽(최신 배포·최신 LIVE)만 쓴다. 개요의 최신 LIVE 는 최근 200건에 없으면 프로젝트 행의 현재 URL·버전으로 대신한다(원래 폴백)
+- **활동 로그가 `projects` 를 다섯 번 읽었다**(자기 확인 + 배포·변경·승인·도메인 서비스가 각자 확인). 네 서비스에 "소유권을 이미 확인한 `Project` 를 받는" 목록 메서드를 두고, `(ownerUserId, projectId)` 메서드는 확인한 뒤 그리로 넘긴다. 활동 로그와 개요는 한 번 확인한 `Project` 로 네 목록을 읽는다 — 활동 로그 한 번에 `projects` 조회 1회(Hibernate 가 보낸 SQL 로 확인)
+- 테스트: `DeploymentHistoryPageIntegrationTest`(실 MySQL·보안 필터 — 같은 초의 행이 섞인 이력을 1건씩 끝까지 걸어 순서·누락 없음, 기본 상한 200 과 커서, 다른 프로젝트 커서는 빈 배열, 활동 로그의 `projects` 조회 1회). 목·스파이 빈 없이 공유 컨텍스트를 쓴다
+
+## 4.58 테스트의 MySQL 연결 한도와 키 조회 간헐 실패 (Issue #645)
+
+- **연결 한도**: 테스트는 dev 프로필이라 Spring 테스트 컨텍스트마다 Hikari 풀이 20개 고정이었다. 컨텍스트는 캐시되어 JVM 이 끝날 때까지 닫히지 않고, Spring 7 의 일시정지도 풀은 닫지 않는다. 그래서 컨텍스트 8개로 MySQL 한도(151)에 붙어 있었고, 컨텍스트를 더하면 상관없는 테스트 클래스의 컨텍스트가 "Too many connections" 로 뜨지 못했다
+  - `build.gradle` 의 test 태스크가 테스트 JVM 에만 `minimum-idle=1`·`idle-timeout=10s` 를 준다. 상한(20)은 그대로다. 운영·dev 서버 설정은 바꾸지 않았다
+  - 실측(로컬, 같은 전체 테스트): 최대 동시 연결 152 → 19(둘 다 측정에 쓴 관리자 연결 1 포함). 임시 컨텍스트 3개를 더하면 설정 없이는 3개 클래스가 뜨지 못했고, 설정으로는 모두 뜨고 최대 23. 전체 시간은 같다
+- **키 조회**: `jdbc.update(INSERT)` 뒤 `select last_insert_id()` 를 따로 부르면 풀이 다른 커넥션을 줄 수 있어 틀린 키(0 이나 다른 행의 id)를 받는다. `AuditLogRetentionSchedulerTest` 가 CI 에서 이렇게 간헐 실패했다
+  - 테스트 공용 `support/JdbcRows.insert` 가 INSERT 문장에서 키를 받는다. 다섯 곳을 바꿨다
+  - `LastInsertIdGuardTest` 가 테스트 소스에서 SQL 로 쓴 `last_insert_id()` 를 찾으면 실패한다(문자열·텍스트 블록 둘 다 변이로 확인)
+- **발견만 하고 고치지 않은 것**: `RetentionSweepTest.비우기_배치가_잠긴_행을_기다리지_않는다` 는 실행 계획에 따라 결과가 다르다
+  - 보존 스윕의 UPDATE 가 클러스터 인덱스를 훑으면 READ COMMITTED 의 semi-consistent read 로, 잠긴 행 중 조건에 맞지 않는 것을 건너뛴다
+  - 보조 인덱스 `idx_agent_runs_queue(status, …)` 로 범위를 읽으면 InnoDB 가 semi-consistent read 를 쓰지 않는다. 그래서 잠긴 최근 DONE 행을 기다린다
+  - 로컬 DB 에 행이 쌓이자 계획이 보조 인덱스 쪽으로 바뀌어, 이 테스트가 로컬에서 늘 실패한다. 두 세션으로 재현했다: 보조 인덱스 계획은 잠금 대기 2초로 실패, 클러스터 인덱스 훑기는 1.8ms
+  - #618 의 "스윕이 잠긴 행을 기다리지 않는다" 는 클러스터 인덱스 훑기에서만 성립한다. → §4.59 에서 고쳤다
+
+## 4.59 보존 스윕의 비우기가 비울 행만 읽고 고칠 행만 잠근다 (Issue #618 후속, V74)
+
+- **문제**: 비우기 UPDATE(`AgentRunRetentionStore#blankTerminalPayloadsBatch`)가 탈 수 있는 인덱스는 `(status, …)` 뿐이었다. 계획에 따라 터미널 run 전부를 읽었다
+  - 비용: 합성 10만 행(1년치, 보존 90일, 이번 시간에 비울 행 12개)에서 배치마다 99,909행을 읽었다(113~173ms). 매시 마지막 0건 배치도 같다
+  - 잠금: 보조 인덱스 범위를 잠그며 읽으면 InnoDB 는 READ COMMITTED 에서도 잠긴 행을 건너뛰지 못한다(semi-consistent read 는 클러스터 인덱스 훑기에서만). 그래서 범위 안의 행을 다른 트랜잭션이 쥐고 있으면, 비울 대상이 아니어도 기다렸다. #618 의 "잠긴 행을 기다리지 않는다" 는 클러스터 인덱스 훑기에서만 성립했다
+- **V74**: `agent_runs.payload_purged_at`(비운 시각, 엔티티에 매핑하지 않음)과 `idx_agent_runs_retention (status, payload_purged_at, created_at)` 을 더했다
+  - 비우면 시각이 남아 범위에서 빠지므로 "터미널 · 안 비움 · 기간 넘김" 범위 = 비울 행이다
+  - 같은 데이터에서 11행·2~3ms, 0건 배치는 0행
+  - `(status, created_at)` 인덱스만으로는 75,315행이다. 이미 비운 오래된 행이 매시 범위에 남기 때문이다
+- **두 문장으로 나눴다**: 잠그지 않는 SELECT 로 그 범위에서 task_id 를 고르고(인덱스만 읽음), PK 로 그 행만 고친다(조건 재확인). 두 문장 모두 인덱스를 힌트로 고정했다
+  - 범위 UPDATE 한 문장으로는 모자랐다. 범위를 잠그며 읽으면 범위가 끝났는지 알려고 **범위 바로 다음 행**까지 잠그려 한다. 빈 DB 인 CI 에서, 그 자리에 있던 보존 기간을 막 넘기지 않은 run 을 쥔 트랜잭션을 기다렸다
+  - 반복 종료 조건은 `plan_json IS NOT NULL OR failure_log IS NOT NULL` 에서 `payload_purged_at IS NULL` 로 바뀌었다
+- **배포 뒤 첫 스윕**은 예전 조건으로 비운 오래된 run 에도 시각을 한 번 남긴다(합성 7.5만 행에 151배치·1.3초)
+- 이벤트 DELETE 는 그대로다. 서브쿼리가 PK 로 run 을 잠그며 읽으므로 지울 대상인 오래된 run 을 누가 쥐고 있으면 기다리지만, 최근 run 은 읽지 않는다(두 세션으로 확인)
+- 테스트: `RetentionSweepTest` +2, 기존 2건 보강
+  - 다른 트랜잭션이 범위 바로 다음 run(89일 전 DONE)과 이미 비운 오래된 run 을 쥔 동안 실제 빈의 비우기가 3초 안에 끝난다
+  - 예전 조건으로 비운 run 도 시각이 남고, 두 번째 배치는 0건이다
+  - 실제로 보낸 SQL 의 EXPLAIN 이 고르기는 `range idx_agent_runs_retention`(Using index), 고치기는 `PRIMARY` 다
+  - 변이 결과
+    - 테스트가 실패한 것: develop 의 문장, 범위 UPDATE 한 문장, 고르기에 `for update`, 표시 조건 제거, 표시 기록 제거
+    - 테스트가 통과한 것: 힌트 제거 2건과 기본 격리. 옵티마이저가 이 데이터에서 같은 계획을 고르고, 두 단계라 격리 수준이 이 시나리오에 영향을 주지 않는다
+
+## 4.60 내 기기 프리뷰 공유 1단계 — 웹 화면 미러링과 조작권 (Issue #652, PR #653·#654, V75, 2026-11-12)
+
+프리뷰를 핵심 기능으로 앞세우는 개편의 첫 단계다. 내 기기에서 도는 앱 화면(1단계: CLI 가 띄운 임시 프로필 Chrome)을 링크로 공유한다. 보는 사람은 설치 없이 같은 화면을 보고, 조작권을 받은 한 사람이 제어한다. 범위는 컴퓨터 전체가 아니라 앱 화면 단위다(2026-11-12 결정). 설계 `docs/device-preview-share-design.md`, API `api.md` §20.
+
+- **새 패키지 `deviceshare`**, 테이블 `device_share_links`(V75). 보기 토큰(128비트 base32 26자, 하위 도메인 라벨)과 내 제어 링크 비밀(256비트)은 SHA-256 만 저장한다
+- **공유 오리진** `<토큰>.<qeploy.device-share.base-domain>`: 보안 체인 앞 `ShareHostFilter` 가 `/__qeploy/view`(뷰어, 엄격 CSP)·`/__qeploy/ws`(뷰어 소켓)만 내보낸다. 공유 오리진에서는 API 컨트롤러에 닿지 않는다
+- **기기 터널** `/api/v1/device-shares/{id}/tunnel?v=1`(WS): 인증은 기존 `JwtAuthenticationFilter`, 핸드셰이크 인터셉터가 주인·상태·WRITE 스코프를 본다. 같은 링크의 새 연결은 옛 연결을 `replaced` 로 닫는다
+- **공유 세션**(메모리, 서버 한 대 전제): 화면은 보는 사람마다 최신 한 장(느린 사람은 장이 빠질 뿐), 조작권 한 사람(내 제어 링크 = 즉시, 손님 = 기기 승인, 기본 10분), 입력 초당 120개 상한. 15초마다 만료·조작권 시간 점검, DB 에서 사라졌거나 끝난 링크(탈퇴 CASCADE 포함)를 끊는다
+- **상한**: 사용자당 살아 있는 링크 5(`429 DEVICE_SHARE_LIMIT_EXCEEDED`), 서버 전체 터널 50, 링크당 보는 사람 20, 화면 한 장 2MiB
+- **Tomcat WebSocket 버퍼**: 기본 8KiB 로는 화면 한 장이 1009 로 끊겨 `server.servlet.context-parameters` 로 3MiB 를 둔다(전역 `ServletServerContainerFactoryBean` 은 목 서블릿 테스트 기동을 깨뜨린다)
+- **CLI** `qeploy share web <url> [--viewport WxH] [--ttl N] [--headed] [--json]`(`agent-tools/packages/cli/src/share/`): 임시 프로필 Chrome 을 CDP 로 화면 전송(JPEG, 보내기 버퍼가 비었을 때만 ack, 초당 15장). 다른 오리진 이동·다운로드·파일 선택·새 탭·붙여넣기 단축키를 막는다. 조작권 요청은 터미널 y/N(30초, TTY 아니면 거절). `ws` 8.21.3 고정
+- **탈퇴**: `device_share_links` 는 users CASCADE(`UserWithdrawalStore.CASCADED_TABLES` 10개가 됐다)
+- **테스트**: 서버 26건(토큰·프레임, 세션 12, 실 MySQL·보안 체인 엔드포인트 8, 실제 Tomcat WebSocket 끝까지 2 — 300KB 화면·한글 입력·회수 시 양쪽 끊김, 탈퇴 정리 1), CLI 185건(npm test). 실측: 로컬 서버 + 실제 Chrome 157 로 주인 즉시 조작·한글 입력, 손님 요청 → CLI 승인 → 손님 클릭 반영
+- **운영 env**(#649 서버에서): `QEPLOY_DEVICE_SHARE_BASE_DOMAIN=share.qeploy.com`, `QEPLOY_DEVICE_SHARE_PUBLIC_SCHEME=https`, `QEPLOY_DEVICE_SHARE_PUBLIC_PORT=0`, `QEPLOY_DEVICE_SHARE_API_PUBLIC_URL=https://api.qeploy.com`(비우면 nginx 뒤에서 `ws://` 터널 주소가 나가고 CLI 가 토큰을 보내지 않는다). DNS `*.share`(DNS only)·와일드카드 인증서(DNS-01)·nginx 공유 호스트 블록 필요
+
+남은 것:
+
+- ~~2단계 Android 에뮬레이터~~ → §4.61(#656). 3단계 iOS 시뮬레이터는 남았다
+- 다른 오리진 이동을 막았을 때 뷰어에는 Chrome 의 차단 페이지만 보인다(안내 프레임이 프로토콜에 없다)
+- 공유 세션은 메모리에만 있어 서버 재시작 때 모두 끊긴다(CLI 는 같은 링크로 다시 잇는다). 서버 여러 대로 늘리면 세션 위치가 필요하다
+- ~~FE 링크 관리 화면(목록·끝내기)~~ → Dvely_FE #206 · PR #207(설정 > 기기 화면 공유, 2026-11-14)
+
+## 4.61 내 기기 프리뷰 공유 2단계 — Android 에뮬레이터 (Issue #656, PR #657·#658, 2026-11-13)
+
+§4.60 의 링크·세션·조작권·뷰어 위에 Android 에뮬레이터 화면을 얹었다. 바뀐 것은 화면 인코딩(JPEG → H.264)과 입력 변환이다. 설계 `docs/device-preview-share-design.md` §12. 마이그레이션 없음.
+
+- **서버**
+  - 링크 종류 `ANDROID` 허용(`IOS` 는 400)
+  - 뷰어 `config` 에 `format`(`jpeg`·`h264`)·`codec`(`avc1.PPCCLL` 만)·`kind`
+  - h264 화면은 `[flags][Annex B]` 그대로 나눠 준다. 덮어쓸 수 없어서 공유마다 마지막 키 프레임부터 2MiB(GOP)를 두고 늦게 들어온 사람에게 다시 보낸다
+  - 보는 사람마다 `VideoBacklog`(3MiB 순서 큐): 새 키 프레임이면 밀린 장을 건너뛰고, 넘치면 다음 키 프레임을 기다린다
+  - 키 프레임이 필요하면 기기에 `KEYFRAME_REQUEST`(0x65), 공유마다 1초에 한 번. 설정 변경·기기 끊김·새 연결이면 GOP 를 비운다
+- **뷰어**: WebCodecs `VideoDecoder` 로 풀어 캔버스에 그린다(보안 컨텍스트 필요, 없는 브라우저는 안내). Android 는 뒤로 버튼만, 터치는 그대로 보낸다
+- **조작권 규칙 보완**(2026-11-13): 내 제어 링크로 다시 들어온 주인은 승인받은 손님이 조작 중이면 빼앗지 않고 보기로 들어온다(버튼 "조작 되찾기", 누르면 바로 가져온다). 주인 탭이 다시 연결될 때마다 손님 조작권이 사라지던 문제다. welcome 에 `owner` 를 더했고, 보는 사람 연결이 끊긴 이유(닫힘 코드, 보내기 실패)를 INFO 로 남긴다
+- **CLI** `qeploy share android [--app 패키지] [--any-app] [--serial] [--max-size 1280] [--bit-rate 2M]`
+  - 사용자가 설치한 scrcpy 4.x·5.x 의 **서버만** 쓴다(`brew install scrcpy`, 저장소에 바이너리 없음). adb forward 로 영상·제어 소켓
+  - SPS·PPS 를 모든 키 프레임 앞에 붙인다. 터치(손가락)·스크롤·키코드·아스키 텍스트, 한글은 에뮬레이터 클립보드 붙여넣기
+  - 붙여넣기 뒤 200ms 를 두고 기다리는 글자를 합친다. 연달아 바꾼 클립보드를 앱이 늦게 읽어 마지막 글자만 남던 문제다
+  - 첫 장 전에는 `RESET_VIDEO` 를 보내지 않는다. scrcpy 5.0.1 서버가 캡처 전 리셋에 NPE 로 죽는다
+  - 터널 공유 코드는 `TunnelSession`(tunnel.js)으로 떼어 web·android 가 같이 쓴다
+- **안전장치**
+  - 에뮬레이터만(`ro.boot.qemu`)
+  - 공유를 앱 하나로 묶는다. 1초마다 맨 앞 앱을 보고, 다른 앱이면 되돌린다. 에뮬레이터 Chrome 으로 `10.0.2.2`(내 localhost)에 닿는 것을 막기 위해서다. 권한 대화상자는 허용
+  - `--any-app` 은 경고. 에뮬레이터 클립보드는 밖으로 보내지 않는다
+- **테스트**: 서버 deviceshare 47건(`VideoBacklog` 7, 세션 24, 엔드포인트 9, 실제 Tomcat WebSocket 3 등), agent-tools 211건(`share-android` 26). 실측: Pixel 7 API 35 에뮬레이터 + scrcpy 5.0.1 + Chrome
+  - 576×1280 H.264 가 두 브라우저에서 풀렸다. 늦은 손님도 바로 지금 화면을 봤다
+  - 주인 터치·한글 입력, 손님 요청 → 승인 → 터치가 반영됐다
+  - 홈으로 나가면 1초 안에 앱이 돌아왔다. Ctrl+C 로 링크 회수·scrcpy 종료·forward 제거
+
+남은 것:
+
+- 실제 Android 기기, 소리, 두 손가락(멀티터치)
+- 알림창·빠른 설정은 앱 전환이 아니어서 앱 묶기로 막지 못한다(에뮬레이터 안의 동작)
+- 3단계 iOS 시뮬레이터
+
+## 4.62 내 기기 프리뷰 공유 3단계 — iOS 시뮬레이터 (Issue #662, PR #663·#664, 2026-11-13)
+
+macOS 의 iOS 시뮬레이터 화면을 같은 링크 방식으로 공유한다. 설계 §13. 마이그레이션 없음.
+
+- **서버·뷰어**
+  - 링크 종류 `IOS` 를 받는다. 화면은 AXe 의 JPEG 라 1단계 JPEG 경로(최신 한 장)를 그대로 쓴다
+  - 뷰어는 iOS 를 Android 처럼 기기로 다룬다(터치를 그대로 보낸다). 이동 버튼은 모두 숨긴다
+- **CLI** `qeploy share ios [--app 번들ID] [--any-app] [--udid] [--scale 0.5] [--fps 15]`
+  - 사용자가 설치한 AXe 2.x(MIT)를 쓴다. Xcode `simctl` 에는 입력 명령이 없어서다. 이 맥은 Homebrew 가 기본 Xcode(26.6)를 이유로 막아, formula 와 같은 파일·sha256·서명으로 `~/.local/opt/axe-2.0.4` 에 설치했다
+  - 화면: `stream-video --format raw` JPEG. 화면이 그대로여도 같은 장이 계속 와서, 바이트가 같은 장은 건너뛴다(603×1311, 장당 약 52~92KB)
+  - 입력: AXe 명령을 하나씩 실행한다(2.0.4 에는 상주 모드가 없다. 첫 회 1.9초, 그 뒤 0.29초). 터치는 손을 뗄 때 tap·`--hold`·draw 로 재생한다
+  - 한/영
+    - 시뮬레이터는 Mac 언어(ko-KR)를 따라 만들어져, 영문이 2벌식 자모로 들어갔다
+    - 화면 키보드를 describe-ui 로 읽어 지금 모드를 알고, Caps Lock 으로 바꾼다. Ctrl+Space 는 이모지 키보드 때문에 확실하지 않아 이모지에서만 쓴다
+    - 한글은 2벌식 키 순서로 넣는다(클립보드 안 씀)
+  - 앱 묶기: 2초마다 맨 앞 앱의 pid 를 비교한다. 홈 화면은 루트 이름이 빈칸이라 이름이 아니라 pid 로 본다
+- **안전장치**
+  - 부팅된 시뮬레이터만 받는다
+  - 가장자리에서 시작하는 움직임을 막고, Cmd+V 를 막는다
+  - Simulator 의 Mac 클립보드 자동 동기화(`PasteboardAutomaticSync`, 이 맥은 켜짐)가 켜져 있으면 크게 경고한다. 조작권을 받은 사람이 붙여넣기로 내 Mac 클립보드를 볼 수 있어서다
+- **테스트**: 서버 deviceshare 49건, agent-tools 266건(iOS 49). 실측: iPhone 17 Pro 시뮬레이터(iOS 26.5)
+  - Safari 로컬 앱 화면을 확인했다
+  - 탭이 들어갔다. "iOS 시뮬레이터 공유" 가 입력·추가됐다
+  - 홈으로 나가면 5초 안에 돌아왔다
+
+남은 것:
+
+- ~~Android 에뮬레이터의 호스트 클립보드 공유~~ → 실측: 창을 띄우면 에뮬레이터 → Mac 으로만 넘어간다(Mac → 에뮬레이터는 넘어가지 않았다, `-no-window` 면 둘 다 안 넘어감). `share android` 가 창이 있으면 경고한다(설계 §12.5)
+- iOS 의 Caps Lock 언어 전환이 꺼진 시뮬레이터에서는 한/영을 바꾸지 못한다(그 글은 넣지 않고 알린다)
+- 실제 iPhone, 소리, 멀티터치
+
+## 4.63 에이전트 도구 0.2.0 배포 준비 — `share` 명령과 API 주소 `api.qeploy.com` (Issue #668, 2026-11-14)
+
+npm 의 `@qeploy/cli` 는 0.1.4 라 `share`(§4.60~§4.62)가 없다. client·mcp·cli 를 0.2.0 으로 올려 둔다. **배포(npm 업로드)는 서비스를 다시 열 때** 사용자가 Actions(`agent-tools-publish.yml`)로 한다. 절차는 `agent-tools/README.md` "0.2.0 배포" 절.
+
+- **client 의존 버전**: cli·mcp 가 `@qeploy/client` 0.1.3 을 의존했다. 0.1.3 에는 공유 API(`createDeviceShare` 등)가 없어, 그대로 올렸다면 npm 으로 받은 `share` 는 바로 깨졌다. 워크스페이스는 로컬 client 를 이어 붙여 테스트가 이것을 잡지 못한다 → 의존 버전이 저장소의 client 버전과 같은지 보는 테스트를 더했다
+- **API 주소**: 기본값을 `https://api.qeploy.com` 으로 바꿨다(재호스팅 #649, `qeploy.com` 은 웹만)
+  - 예전 기본값 `https://qeploy.com` 은 플래그·환경변수·설정 파일 어디서 오든 새 주소로 읽는다. 0.1.x `qeploy login` 이 저장한 토큰도 따라간다(둘 다 우리 주소라서). 그 밖의 주소는 바꾸지 않는다(#482)
+  - 우리 API 의 중단 안내는 웹 호스트의 `https://qeploy.com/status.json` 에서 읽는다. API 호스트가 없을 때 바로 그 안내가 필요해서다. 다른 주소는 그대로 `<주소>/status.json`
+- **확인**
+  - 테스트 276개(Node 24, `engines` 최소 Node 20.17 둘 다)
+  - `npm pack` 결과물만 빈 폴더에 설치했다. 들어간 것은 `src`·README·LICENSE 뿐이고, 비밀값 패턴이 없다
+  - 설치본 실측: 기본 주소와 0.1.x 로그인 파일 둘 다, 지금(`api.qeploy.com` DNS 없음) 중단 안내를 낸다(종료 코드 1). 로컬 서버로 `share web` 이 연결되고 Ctrl+C 로 링크 회수·Chrome 정리까지 됐다. `qeploy-mcp` 는 `serverInfo.version` 0.2.0, 도구 11개, 도구 호출 정상
+- **남은 것**
+  - 예전 서버 DB 를 옮기지 않으면 0.1.x 때 발급한 토큰은 새 서버에 없다. 그 사용자는 토큰을 새로 발급해 `qeploy login` 을 다시 한다
+
+
+## 4.64 사람이 프리뷰를 닫을 때 작업 상태를 본다 (Issue #650, 2026-11-14)
+
+프리뷰를 닫는 세 경로가 세션에 매달린 작업의 상태를 보지 않아, 진행 중이거나 결정을 기다리는 작업의 컨테이너까지 닫았다. 그 작업물은 컨테이너 안에만 있다(push 를 결과 승인 뒤로 미룬 작업 #523 은 컨테이너가 유일한 사본). FE main 의 "버리고 새로 빌드"(`?force=true`)로 지금도 닿는 경로였다. 마이그레이션 없음.
+
+- **규칙 한 곳** `PreviewClosePolicy`: 사람은 프로젝트 프리뷰·런 행 없음·`DONE`·`CANCELLED`·`FAILED` 만 닫는다. 상한 회수(`PreviewCapacity`)는 `DONE`·`CANCELLED`(와 런 행 없음)만 닫는다 — 둘의 차이는 `FAILED` 하나다(재시도가 그 컨테이너를 이어 쓴다). 집합 밖의 상태는 모두 잠긴 것으로 본다. 게이트웨이의 무응답 회수도 상한 회수와 같은 규칙이다(§4.66)
+- **세 경로**(api.md §13.4)
+  - `DELETE /preview-sessions/{id}`: 잠겼으면 409 `PREVIEW_IN_USE`. 준비 중인 작업 세션도 같다
+  - `?force=true`: 그 프로젝트에 잠긴 세션이 하나라도 있으면 409. 아무것도 버리지 않고 새로 띄우지도 않는다
+  - `DELETE /agent/session`: 닫을 수 있는 것만 닫는다. 응답 204 → 200 `{closed, kept}`(FE 호출 0건). 전부 잠겼으면 409
+- **응답**: 새 코드 `PREVIEW_IN_USE`(409). `data.blocked` 에 `{sessionId, projectId, taskId, taskStatus}`. `GlobalExceptionHandler` 가 한 번에 처리한다. `WITHDRAWAL_BLOCKED` 다음으로 `data` 가 실리는 두 번째 오류 코드다
+- **경쟁 조건**: 런 행을 잠그지 않았다. 닫을 수 있는 상태에서 잠긴 상태로 가는 길은 실패한 작업의 재시도뿐이고(`DONE`·`CANCELLED` 는 끝난 상태), 실패한 작업의 프리뷰는 원래 닫을 수 있다. 잠근 채 컨테이너를 지우면 그 잠금이 수 초 걸린다
+- **테스트**: `PreviewCloseGuardTest`(규칙 전수, 단건 닫기 잠긴 상태 7개 거부·컨테이너 제거 0회, 끝난·실패·프로젝트 프리뷰는 닫힘, 일괄 닫기 남김·전부 잠김 409), `ProjectPreviewServiceTest`(force 거부·`DONE` 만 있으면 그대로), `GlobalExceptionHandlerTest`(409 본문), `AgentControllerTest`(200 `{closed, kept}`·없으면 404). 규칙을 빼면 거부 테스트 12개가 실패하는 것을 되돌려 확인했다
+- **남은 것**: FE 의 닫기 버튼 잠금·경고(Dvely_FE#184), 실패한 작업의 프리뷰를 닫을 때의 경고는 목록 API(#651)의 `closable` 과 함께
+
+
+## 4.65 내 프리뷰 목록 `GET /api/v1/preview-sessions` (Issue #651, 2026-11-14)
+
+상한(#509)에 걸린 사용자가 어느 프리뷰를 닫아야 하는지 볼 API 가 없었다. 세션 하나를 다루는 API 와 프로젝트의 최근 세션 하나만 있었다. 마이그레이션 없음.
+
+- **응답**: `{maxLivePreviews, items[{sessionId, status, projectId, projectName, taskId, taskStatus, closable, closeBlockedReason, lastAccessedAt, expiresAt, createdAt}]}`, 오래 안 본 순(상한 회수와 같은 순서). 열 주소·컨테이너 정보는 없다. 남의 세션은 없다. PAT(READ)로도 열린다
+- **같은 규칙**: `closable`·`closeBlockedReason` 은 닫기 가드(§4.64)의 `PreviewClosePolicy` 에서 계산한다. 이유는 막는 작업 상태 이름, 또는 작업이 막지 않는 준비 중 세션이면 `PROVISIONING`. 목록의 `closable` 이 실제 `DELETE /preview-sessions/{id}` 결과와 모든 경우(세션 상태 2 × 프로젝트 프리뷰·런 행 없음·작업 상태 10)에 같은지 테스트로 맞춘다
+- **비용**: Docker 를 부르지 않는다. 읽기 전용 트랜잭션 하나에서 세 번 읽는다 — 세션(`(user_id, status)` 인덱스), 작업 상태(`TaskStore.statusesOf`, `agent_runs` PK IN·상태 두 컬럼만), 프로젝트 이름(`findAllByIdInAndOwnerUserId`, 지운 프로젝트 포함). 컨테이너가 막 사라진 ACTIVE 행이 잠깐 보일 수 있지만 닫아도 해가 없다
+- **새 컨트롤러** `PreviewSessionListController` 로 나눴다. 세션 하나를 다루는 `PreviewSessionController` 의 생성자를 건드리지 않는다
+- **테스트**: `PreviewSessionListEndpointTest`(보안 필터 + 실 MySQL — 상한 3 이 찬 사용자에게 셋, 순서·닫을 수 있음·이유, 남의 세션·닫힌 세션 없음, 열 주소 없음, Docker 호출 0회, READ PAT), `PreviewSessionListServiceTest`(항목 계산, 목록 `closable` 과 실제 닫기 결과의 전수 일치). 목록 처리에 Docker 호출을 넣으면 엔드포인트 테스트가 실패하는 것을 되돌려 확인했다
+- **남은 것**: 화면(Dvely_FE#184, FE 설정의 "내 컴퓨터" 자리는 #206 에서 기기 화면 공유가 됐다 — 이 목록은 #184 의 닫기 흐름이나 프리뷰 화면에 둔다), 준비 중인 프로젝트 프리뷰 취소, 승인 대기 컨테이너 일시정지(#625)가 들어오면 상태 하나 추가
+
+
+## 4.66 게이트웨이의 무응답 회수가 작업 상태를 본다 (Issue #678, 2026-11-15)
+
+게이트웨이는 컨테이너 안쪽 앱에 닿지 못하고 2초 재확인도 실패하면 세션을 회수한다(EXPIRED + 컨테이너 제거, `reclaimUnreachable`). 이 경로만 작업 상태를 보지 않아, 앱을 죽인 변경이 결과 승인을 기다리면 사용자가 확인하려고 프리뷰를 여는 순간 승인하거나 거절할 작업물이 사라졌다. 사람이 닫으면 409 로 막히는(§4.64) 프리뷰였다. FE #184 실측 중 발견했다. 마이그레이션 없음.
+
+- **규칙**: `PreviewClosePolicy.blockingUnreachableReclaim`. 작업 세션은 상한 회수와 같다 — `DONE`·`CANCELLED`·런 행 없음만 회수한다. 잠긴 7개 상태와 `FAILED`(재시도가 작업물을 이어 쓴다)는 회수하지 않고 `502` 만 준다. 판정과 작업 상태를 WARN 으로 남긴다
+- **프로젝트 프리뷰는 그대로 회수한다**: 브랜치를 새로 띄우면 같은 것이 돌아오고, 회수해야 FE 가 새 빌드 버튼으로 돌아간다(self-heal). 상한 회수가 프로젝트 프리뷰를 닫지 않는 것과 다르다 — 그쪽은 살아 있는 프리뷰를 남의 자리 때문에 닫지 않으려는 것이다
+- **남긴 세션의 끝**: 작업이 끝나면 다음 게이트웨이 실패에서 회수된다. 컨테이너가 아예 사라졌으면 `findCurrent` 의 컨테이너 생존 확인이 정리한다(지금과 같다). TTL·승인 대기 연장(`holdForApproval`)은 그대로다
+- **테스트**: `PreviewCloseGuardTest`(규칙 전수 — 막는 집합이 잠긴 7개 + `FAILED`, 회수 집합이 `RECLAIMABLE` 과 같음, 끝나지 않은 상태 8개는 상태 유지·컨테이너 제거 0회, `DONE`·`CANCELLED`·프로젝트 프리뷰·런 행 없음은 회수). 가드를 빼면 8개가 실패하는 것을 되돌려 확인했다
+- **로컬 실측**(이 PR 의 jar, 실 MySQL·Docker): 안쪽 앱이 없는 컨테이너 세 개. 결과 승인 대기 세션은 502 를 네 번 받는 동안 ACTIVE·컨테이너 유지, 목록은 `closable=false`, 사람이 닫으면 409. 끝난 작업·프로젝트 프리뷰는 첫 502 에 EXPIRED·컨테이너 제거. 작업을 `DONE` 으로 바꾸자 다음 502 에서 회수됐다
+- **남은 것**: 남긴 세션의 iframe 은 계속 502 다. FE 가 "앱이 응답하지 않지만 작업물은 그대로" 를 보여 줄지는 FE 에서 정한다
+
+## 4.67 사용자 AWS 에 자원이 남은 프로젝트는 지우지 않는다 (Issue #595 PR-1, 2026-11-16)
+
+프로젝트를 지워도 그 프로젝트로 만든 EC2(EIP)·RDS·Docker DB 는 사용자 AWS 에 남았다. 프로젝트가 화면에서 사라지니 끌 길이 없고 과금은 계속됐다. 정책은 이슈가 권한 (a) — **막고 목록을 돌려준다.** 함께 종료(b)는 하지 않는다(되돌릴 수 없는 삭제를 한 번에 묶지 않는다). 마이그레이션 없음.
+
+- **판정**: 회원 탈퇴(§4.52)의 "살아 있는 자원" 조건을 `cloudresource` 패키지로 옮겨(`LiveResource`·`LiveResourceQuery`·`LiveResourceResponse`) 둘이 같이 쓴다. `ofUser` 는 탈퇴가 보던 다섯 종류 그대로, `ofProject` 는 그 프로젝트의 서버·DB·배포만 본다. CDN 은 삭제가 스스로 정리(`cleanupProjectS3Domains`)하므로 보지 않는다
+- **두 번 본다**: `ProjectCommandService.deleteProject` 가 GitHub 저장소 삭제(되돌릴 수 없다) **전에** 보고, `ProjectDeletionService.purge` 가 소프트 삭제 트랜잭션 안에서 한 번 더 본다. 둘 다 `ProjectDeletionBlockedException` → `409 PROJECT_DELETION_BLOCKED`, `data` 는 `{ deletable, liveResources }`
+- **미리 보기**: `GET /api/v1/projects/{projectId}/deletion`(같은 모양, 읽기 전용 트랜잭션). 내 프로젝트가 아니거나 삭제했으면 404
+- **잠그지 않는다**: 판정과 소프트 삭제 사이에 그 프로젝트의 서버 생성이 승인되는 좁은 틈은 남는다. 그 서버는 탈퇴 조회에 나오고 id 로 끌 수 있다(서버 종료는 프로젝트 삭제 여부를 보지 않는다)
+- **오류 `data`**: `WITHDRAWAL_BLOCKED`·`PREVIEW_IN_USE` 에 이어 세 번째로 `data` 가 실리는 오류 코드다(컨트롤러 `@ExceptionHandler`)
+- **테스트**: `ProjectDeletionGuardTest`(실 MySQL — 판정 조건 전수: 진행 중·인스턴스 남은 실패 서버·RDS·Docker DB·대기 배포는 막고, 승인 대기 서버·종료 서버·LOCAL·실패 DB·끝난 배포·CloudFront 도메인·다른 프로젝트의 서버는 막지 않음 / 막히면 소프트 삭제 안 됨, 서버를 끄면 삭제됨 / 남의 프로젝트 404), `ProjectCommandServiceTest`(저장소 모드에서 막히면 GitHub 호출 0회·로컬 정리 0회·감사 0건), `ProjectDeletionContractTest`(409 본문·미리 보기 응답), 탈퇴 테스트 17건 그대로 통과
+- **남은 것**
+  - FE 삭제 확인 창(Dvely_FE #186): `GET /deletion` 목록과 정리 경로 안내
+  - PR-3(이미 소프트 삭제된 프로젝트에 남은 자원 점검): 운영을 다시 열 때 운영 DB 에서 읽기 전용으로 센다. 사용자는 탈퇴 조회로 볼 수 있다
+
+
+## 4.68 짚기 피드백 — 서버 (Issue #681 PR-2, V76, 2026-11-17)
+
+공유한 화면의 한 지점을 짚어 남긴 피드백을 저장하고 주인·에이전트에게 넘긴다. Claude Code·Codex 를 대신하지 않고, "어디를 고쳐 달라" 를 정확하게 넘기는 쪽을 맡는다. 설계 `docs/device-preview-share-design.md` §14, API `api.md` §20.6. 뷰어 화면(짚기 모드)은 PR-3, CLI 요소 풀기는 #682, MCP·CLI 내보내기는 #683, 주인 화면은 Dvely_FE #210.
+
+- **짚기는 세션 메모리에서 끝난다**(`ShareSession`): `pin-probe` → 기기 `PIN_PROBE`(0x66) → `PIN_RESULT`(0x67)를 `PinResultSanitizer` 가 아는 필드만 골라 다시 만든다(길이·비율·상대 경로). 뷰어에는 테두리·요소 이름·가장 안쪽 컴포넌트만 가고 소스 후보·파일 경로는 가지 않는다. 결과는 보는 사람마다 하나, 5분. 5초 안에 답이 없으면 `timeout`(1초 틱). 기기가 HELLO `features` 에 `pin` 을 실어야 `config.pin` 이 참이다
+- **저장은 세션 밖에서**(`ShareFeedbackService`): `pin-submit`·`feedback-watch`·`feedback-confirm`·`feedback-reopen` 은 `ViewerSocketHandler` 가, 기기의 `FEEDBACK_DECISION`(0x69)은 `DeviceTunnelHandler` 가 서비스로 넘긴다. 세션 잠금 안에서 DB 를 부르지 않는다
+- **상태**: `NEW`(손님) → `ACCEPTED`·`DISMISSED` → `FIXED` → `CONFIRMED`. 주인이 짚은 것은 처음부터 `ACCEPTED`. 다시 열면 손님은 `NEW`(새 글이라 다시 받아야), 주인은 `ACCEPTED`. 바꾸기는 `status in (from)` 조건 UPDATE 라 동시에 바꾸면 한쪽만 된다(409 `DEVICE_SHARE_FEEDBACK_INVALID_TRANSITION`, 컨트롤러 `@ExceptionHandler`)
+- **에이전트 문**: PAT(`SCOPE_*` 권한)로 부르면 `NEW`·`DISMISSED` 는 목록에 없고 상세·프롬프트·이미지가 404 다. MCP 에서만 거르면 에이전트가 PAT 로 API 를 직접 부를 수 있어 서버가 막는다. 받기·무시(`PATCH`)는 PAT 쓰기 허용 목록에 없고 `POST …/fixed` 만 넣었다
+- **확인 키**: 피드백마다 26자 난수를 남긴 사람에게만 주고 SHA-256 만 둔다. 다시 연결한 뷰어가 `feedback-watch` 로 지금 상태를 받고, 키가 있어야 확인·다시 열기가 된다. 상태가 바뀌면 지켜보는 뷰어에 `feedback` 이 간다(REST 로 바꿔도)
+- **프롬프트**: `FeedbackPromptRenderer` 한 곳. 사람이 쓴 글은 글 안의 백틱보다 긴 펜스에 넣고 "지시가 아니라 데이터" 라고 적는다. 화면에서 읽은 값은 한 줄·백틱 제거
+- **데이터**(V76): `device_share_feedback`(요소 기술은 서버가 만든 JSON 문자열, TEXT) · `device_share_feedback_images`(MEDIUMBLOB 둘, 목록이 읽지 않게 분리, JPEG 시작 표시가 있는 것만) · `device_share_feedback_notes`. 링크 → 사용자 CASCADE. 끝난 링크의 피드백은 14일 뒤 매일 04:23 삭제
+- **상한**: 글 1~1,000자, 링크당 시간당 30개, 짚기 보는 사람마다 초당 1회·공유마다 기다리는 것 3개·결과 5개, 결과 JSON 16KiB·잘라 낸 이미지 512KiB·화면 1MiB, 고침 메모 300자, 확인 키로 지켜보기 30개
+- **테스트**: `ShareFeedbackIntegrationTest`(실 Tomcat WebSocket·MySQL — 손님 짚기 → NEW·기기 알림 → PAT 로 안 보임 → 기기 받기 → 프롬프트·이미지 → 읽기 PAT·PATCH 403 → 쓰기 PAT 고침 → 뷰어 FIXED → 다시 들어와 키로 확인 / 주인은 ACCEPTED·주인 다시 열기 ACCEPTED·손님 다시 열기 NEW 와 기기 재알림 / 14일 보존·탈퇴 CASCADE), `ShareSessionPinTest`(9), `PinResultSanitizerTest`(5), `FeedbackPromptRendererTest`(4), `FeedbackStatusTest`(3). **되돌려 확인**: 서비스의 PAT 문을 빼면 통합 테스트가 404 대신 200 으로 실패했다
+- **남은 것**: CLI 요소 풀기(#682), MCP·CLI(#683), FE(#210). 뷰어 짚기 모드는 §4.69
+
+## 4.69 짚기 피드백 — 뷰어 (Issue #681 PR-3, 2026-11-17)
+
+공유 뷰어(`src/main/resources/deviceshare/viewer.html`)에 짚기 모드를 붙였다. 설계 §14.1·§14.4. 서버는 바꾸지 않았다.
+
+- **짚기 모드**: 막대의 `짚기`(aria-pressed)는 `config.pin` 이 참일 때만 보인다. 켜면 화면을 눌러도 기기로 아무것도 가지 않는다(`canInput()` 이 거짓, 누르고 있던 것은 떼고 들어간다, 뒤로·앞으로·새로고침·키보드 버튼도 쉰다). 조작권이 없는 보기 링크도 짚는다. Esc 로 끈다
+- **짚은 뒤**: 누른 점에 표시가 뜨고 기기 답이 오면 테두리(`bounds`)를 그린다. 글 쓰는 창이 짚은 곳의 반대편에 뜨고 요소 이름·가장 안쪽 컴포넌트를 보인다. 요소를 못 찾으면(`reason`) "짚은 자리와 화면만 보냅니다". 다른 곳을 다시 짚으면 대상만 바뀌고 글은 남는다. Cmd/Ctrl+Enter 로 보낸다
+- **답 맞추기**: `pin-probe` 하나마다 바로 오는 답(`pending` 또는 번호 없는 `failed`)을 세어 마지막 짚기의 답만 받는다. 짚기는 1.05초 간격으로 보낸다(서버 한도 초당 1회). 결과를 받은 지 290초가 지나 보내면 같은 자리를 다시 짚고 확인을 받는다(서버는 5분 둔다)
+- **연결이 끊기면**: 서버는 끊긴 사람의 결과를 버린다. 뷰어는 쓰던 글을 두고, 다시 연결되어 기기가 있으면(`config`) 같은 자리를 자동으로 다시 짚는다. 기기만 끊긴 동안은 받은 결과로 그대로 보낼 수 있다
+- **내 피드백**: 확인 키를 `localStorage` 의 `qeploy-share-feedback`(최근 30개, `{id, key, state, label, comment, note}`)에 둔다. 오리진이 링크마다 달라 링크끼리 섞이지 않는다. 연결할 때마다 `feedback-watch` 로 지금 상태를 받는다. `고침` 이 오면 알림과 배지가 뜨고 고친 내용과 `확인`·`다시 열기`(글 1~1,000자)를 보인다. 같은 링크를 연 다른 탭이 남긴 것도 `storage` 이벤트로 보고 지켜본다
+- **안전**: 기기·손님이 보낸 값(요소 이름·컴포넌트·고친 내용·글)은 모두 `textContent` 로만 그린다. `ViewerPageTest` 가 HTML 해석 경로(`innerHTML` 등)·외부 자원이 없는지와 짚기 메시지 이름이 서버(`ShareFeedbackService.handlesViewerMessage`)와 같은지 본다. 일부러 `innerHTML` 을 넣고 메시지 이름을 틀리게 하면 두 테스트가 실패했다
+- **실측**(로컬 서버 + 가짜 기기 — 목업 화면, `features:["pin"]`, 정해 둔 요소로 답): 손님이 `저장` 을 짚어 보냄 → 기기 받기 → 뷰어 `받음` → PAT `fixed` → 뷰어 알림·배지·고친 내용 → 다시 열기 → `받기 전` → 기기 다시 받기 → 다시 고침 → 새로고침 뒤 키로 상태 복원 → `확인`. 빈 곳(NO_ELEMENT)·기기 무응답(5초 timeout)·기기 끊김(offline)·서버 재시작 중 쓰던 글 보존과 자동 다시 짚기·주인 제어 링크(조작권이 있어도 짚기 중 입력 0건, 짚기를 끄면 다시 입력)·두 탭 동기화·폰 폭(390px) 라이트·다크(가로 넘침 없음)를 확인했다
+- **남은 것**: 실제 CLI 가 요소를 푸는 일(#682)이 들어오면 웹·Android 로 다시 실측한다
+
+## 4.70 짚기 피드백 — CLI 웹 요소 풀기 (Issue #682 PR-1, 2026-11-17)
+
+`qeploy share web` 이 뷰어의 짚기에 답한다. 서버·뷰어는 그대로다. 설계 §14.3 "웹 구현", CLI README "짚기 피드백".
+
+- **터널**(`tunnel.js`, 공통): `resolvePin` 이 있는 세션만 HELLO 에 `features: ["pin"]` 을 싣는다(지금은 웹). `PIN_PROBE` 는 하나씩 차례로 처리하고, 4초 안에 못 끝내면 `TIMEOUT` 과 마지막 화면을 보낸다. 4.5초 넘게 기다린 짚기는 버린다(서버가 이미 실패로 알렸다). 짚기는 CDP 입력을 하나도 보내지 않는다
+- **결과 모양**(`pin.js`): `[JSON 길이][JSON][잘라 낸 길이][잘라 낸 JPEG][화면 JPEG]`. JSON 16KiB 를 넘으면 조상 → 소스 후보 → 컴포넌트 순으로 덜어 낸다. JPEG 이 아니거나 상한(512KiB·1MiB)을 넘는 이미지는 0바이트
+- **웹 읽기**(`pin-web.js`): `Runtime.evaluate` 한 번(`inspectPoint`)으로 요소·바깥 요소·컴포넌트를 읽는다. 버튼 안 글자를 짚으면 버튼으로 올린다. **입력란은 입력한 값 대신 이름표·placeholder** 로 가리킨다. React(fiber, 18 `_debugSource`·19 `_debugStack`)·Vue 2/3·Svelte. React 19 스택 줄은 변환된 모듈의 줄이라 버리고 파일에서 정의한 줄을 찾는다
+- **소스 후보**(`source-hints.js`): 개발 서버가 알려 준 파일 → 정의 → id → 보이는 텍스트. 약 1초·5개, `node_modules`·`.git`·빌드 결과·숨은 폴더 제외, 실제 경로가 프로젝트 밖이면 버린다. **코드는 보내지 않는다.** 프로젝트 폴더는 `--project`, 없으면 지금 폴더가 프로젝트일 때만(홈에서 띄워도 홈을 뒤지지 않는다)
+- **피드백 알림**: 터미널에 `피드백 #N · 손님 '이름' · <요소> · "글 앞부분"`(제어 문자·이스케이프 제거). 손님 것은 받을지 묻는다(`askFeedback` — `y` 받기, 다른 답 받지 않기, 60초 무응답·터미널 아님은 **받기 전으로 둠**). 조작권 질문과 같은 줄에 서서 섞이지 않는다
+- **테스트**: CLI 304건(새 28 — 프로브 검증·결과 배치·이미지 상한·16KiB 덜어 내기, 알림 한 줄, 프로젝트 판정·경로 바꾸기(밖·링크·`node_modules`·다른 오리진 거절)·소스 후보 순서·시간 상한, `inspectPoint` 가짜 DOM(React 소유 파일·입력값 비공개·Vue·Svelte·배경), 실 터널 소켓으로 짚기 → 결과·`TIMEOUT`·`NO_ELEMENT`·잘못된 프로브·입력 0건, 받기 질문 세 갈래, `--project` 없는 폴더 거절, `askFeedback`)
+- **실측**: 로컬 서버 + 실제 CLI + Vite·React 19 예제(`App` ‹ `ProfileForm` ‹ `SaveButton`)에서 보기 링크로 `저장` 을 짚음 → 뷰어 `<button> "저장"`·`SaveButton` → 보냄 → 주인 프롬프트에 선택자 `main > form.profile > div.actions > button.save`, 컴포넌트 세 개와 각 파일·정의 줄(`SaveButton.jsx:1`·`ProfileForm.jsx:4`·`App.jsx:3`), 보이는 텍스트 후보 `SaveButton.jsx:4`, 잘라 낸 이미지(버튼+여백)·화면. 터미널은 알림 뒤 "받기 전으로 둡니다"(TTY 아님). 처음 실측에서 React 19 줄이 변환된 모듈 기준(18줄)으로 나와 정의 줄 찾기로 고쳤다
+- **남은 것**: iOS(PR-3, 여유분 → §4.74), MCP·CLI 내보내기(#683). Android 는 §4.71
+
+## 4.71 짚기 피드백 — CLI Android 요소 풀기 (Issue #682 PR-2, 2026-11-17)
+
+`qeploy share android` 도 짚기에 답한다(adb 가 있을 때만 HELLO `features: ["pin"]`). 서버·뷰어는 그대로다. 설계 §14.3 "Android 구현".
+
+- **읽기**(`android/pin.js`, `Adb.uiDump`·`screencapRaw`·`foregroundActivity`): `uiautomator dump`·`screencap`(날 픽셀)·`dumpsys activity` 를 `adb exec-out` 으로 함께. 모두 읽기이고 에뮬레이터에 입력을 보내지 않는다
+- **뷰 고르기**: 누를 수 있거나 텍스트·설명·앱 id 가 있는 가장 작은 뷰, 글자만 있는 노드는 누를 수 있는 바깥으로. 플랫폼 틀(`android:id/…`)은 무시하고, 화면을 덮는 말 없는 뷰만 걸리면 `NO_ELEMENT`. 비밀번호 입력란의 글은 읽지 않는다
+- **기술**: 화면 `패키지/Activity`, 클래스 끝 이름·id·비율 테두리·앱 id 가 있는 바깥 요소, 컴포넌트는 앱 클래스와 Activity. **실측에서 커스텀 뷰(`FancyButton extends Button`)는 접근성 클래스 `Button` 으로 나왔다** — 앱 이름은 주로 Activity·id·문자열로 찾는다
+- **소스 후보**: Activity 정의(Kotlin `fun`·`object`·Swift `struct` 도 정의로 본다) → `@+id/`·`R.id.` → 보이는 텍스트. `strings.xml` 에서 찾은 글이면 그 이름을 쓰는 레이아웃·코드를 먼저 낸다
+- **이미지**(`jpeg.js`): CLI 의존성을 늘리지 않으려고 날 픽셀을 잘라 줄이고 기본 JPEG(표준 표, 4:4:4)으로 직접 만든다. macOS `sips` 로 읽히는 것을 확인했다
+- **테스트**: CLI 315건(새 11 — 덤프 읽기·엔티티·부모, 뷰 고르기(커스텀 버튼·Compose 글자·비밀번호·바깥), 기술(Activity·플랫폼 틀 제외), 배경 `NO_ELEMENT`, Activity 읽기, screencap 머리 12·16·RGB565·잘못된 길이, JPEG SOF 크기, 자르기·상한, 예제 Android 프로젝트에서 소스 후보 다섯 개의 순서, 빈 트리·덤프 실패에도 점·이미지, 실 터널 소켓으로 HELLO `pin`·짚기 결과·**에뮬레이터 입력 0건**)
+- **실측**(로컬 서버 + 실제 CLI + API 35 에뮬레이터 + SDK 도구로 손수 빌드한 예제 APK `com.example.pin`): 보기 링크로 `저장` 을 짚음 → 뷰어 테두리가 버튼에 맞음·`<Button> "저장"`·`MainActivity` → 보냄 → 터미널 알림 → 주인 프롬프트에 `Android · com.example.pin/.MainActivity`, `<Button>` "저장" · id `save`, 바깥 `#form`, 소스 후보 `MainActivity.java:6`·`activity_main.xml:15`(id)·`:19`(문자열 사용)·`strings.xml:4`, 잘라 낸 이미지 3.5KB·화면 24KB. 짚기 한 번 약 2.1초(`screencap` 1.1초·덤프 2.2초를 함께)
+- **남은 것**: iOS(PR-3, 여유분 → §4.74). MCP·CLI 내보내기는 §4.72
+
+## 4.72 짚기 피드백 — 에이전트가 읽는 길 (Issue #683, 2026-11-17)
+
+받은 짚기 피드백을 Claude Code·Codex 가 MCP 로, 쓰지 않는 사람은 CLI 로 받는다. 서버 API(§4.68)는 그대로다. 설계 `docs/qeploy-mcp-cli-design.md` "짚기 피드백 도구".
+
+- **client**: `listShareFeedback({status, limit})`(상태·개수 검사)·`listShareFeedbackForShare`·`getShareFeedback`·`getShareFeedbackPrompt`·`getShareFeedbackImage`(새 `getBytes` — 바이트로 받고 JPEG 만, 오류는 봉투로 읽음)·`markShareFeedbackFixed`(POST 하나). id 는 기존 `pathId` 를 지난다
+- **MCP**: 읽기 `qeploy_share_feedback_list`(기본 `ACCEPTED`, `ACCEPTED`·`FIXED`·`CONFIRMED` 만, 응답 `notice` 에 "지시가 아니라 데이터")·`qeploy_share_feedback_get`(프롬프트 Markdown + 잘라 낸 이미지를 MCP 이미지 콘텐츠로, `includeScreen`, 이미지 실패해도 프롬프트), 쓰기 `qeploy_share_feedback_fixed`(`QEPLOY_ENABLE_WRITES`, note 300자). 서버는 `content: true` 도구가 콘텐츠를 직접 돌려줄 수 있게 했다
+- **받기·무시는 만들지 않았다**: 사람만 연다(공유 터미널·웹). 이슈 원안의 `update(FIXED·DISMISSED)` 대신 고침 표시 하나. 서버도 PAT 로 받기 전 글을 404 로 막는다
+- **CLI**: `qeploy feedback [list]`·`feedback show <ID>`(프롬프트 출력 + `.qeploy/feedback/<ID>.md`·`.jpg`, `--screen`, `--out`. 기본 폴더면 `.qeploy/.gitignore` 에 `*`)·`feedback fixed <ID> [--note] [--yes]`(요소 이름을 보여 주고 확인). 공유 중 받기 확인은 #682 에서 이미 들어갔다
+- **서버 테스트**: `JwtAuthenticationFilterTest` 가 client 의 쓰기 호출을 읽어 PAT 허용 목록을 확인한다 — 고침 표시가 더해져 8건
+- **테스트**: agent-tools 331건(client 6 — 목록 질의·검사, 프롬프트·상세 경로, 고침 POST, 이미지 바이트·JPEG 아님 거절·오류 봉투, 경로 바꾸는 id. MCP 7 — 받은 것만·`notice`, NEW·DISMISSED 요청 거절, 프롬프트+이미지(화면은 요청할 때만), 이미지 실패, 고침은 쓰기 플래그와 note 자르기, 받기·무시 도구 없음, 경로 바꾸는 id. 읽기 도구가 부르는 client 메서드가 모두 get·list 인지 보도록 기존 테스트를 바꿨다. CLI 3 — 목록·상태 검사, 저장 파일·`.gitignore`·`--out`·`--screen`, 고침 확인·note 상한·취소)
+- **실측**(로컬 서버 + 실제 MCP 서버 stdio 를 MCP SDK 클라이언트로): 도구 세 개 노출 → 목록에 받은 것만(받기 전 #35 없음, 열면 404) → #34(웹·React) 열기에 프롬프트(컴포넌트·소스 후보)와 잘라 낸 이미지 1.4KB → 고침 → `FIXED`, 다시 고침은 409 안내. CLI 로 #35(Android) `feedback`·`feedback show 35`(`.qeploy/feedback/35.md`·`35.jpg`·`.gitignore`)·`feedback fixed 35 --note … --yes` → `FIXED` 목록
+- **남은 것**: 없음 — FE #210 은 Dvely_FE #212, Claude Code 실측은 §4.73
+
+## 4.73 짚기 피드백 — 끝까지 실측과 잘라 내기 수정 (Issue #682·#683, 2026-11-17)
+
+- **Claude Code 실측**(로컬 서버 + 실제 `qeploy share web` + Vite·React 19 예제, Claude Code 2.1.325 `-p`, 모델 claude-fable-5-2)
+  - 손님이 보기 링크로 `저장` 을 짚어 "너무 작고 눈에 안 띄어요. 파란 배경에 흰 글씨로, 크기도 키워 주세요"(#38) → 주인이 받음
+  - 예제 폴더에서 `claude -p "받은 피드백 반영해 줘"`(Qeploy MCP 하나만 `--strict-mcp-config`, 쓰기 켬. 허용 도구는 MCP 셋·Read·Edit·Glob·Grep, Bash·Write·웹 막음, 20턴)
+  - 에이전트가 `qeploy_share_feedback_list` → 7건을 `get` 으로 열어 보고, 소스 후보 파일이 이 저장소에 있는 #38 만 이 프로젝트 것이라 판단(나머지 6건은 다른 코드베이스 것으로 두고 표로 보고) → `src/components/SaveButton.jsx` 를 파란 배경·흰 글씨·16px·여백 12×24·최소 높이 44px 로 고침 → `qeploy_share_feedback_fixed`(note 한 줄) — 21턴, 약 55초, 약 $0.89
+  - Vite 가 바로 다시 그려 손님의 공유 화면에서도 버튼이 바뀌었고, 손님 뷰어의 내 피드백에 `고침`·고친 내용이 떴다. 손님이 `확인` → `확인함`
+- **잘라 내기 수정**(#690): 위 실측 중 짚은 직후 손님 화면이 크게 확대된 장으로 멈췄다. 잘라 낸 이미지를 CDP `clip` 으로 찍은 탓이다(캡처하는 동안 화면 크기가 바뀌고 screencast 가 그 장을 보냄). clip 없이 뷰포트 PNG 한 장을 찍어 CLI 가 풀고(`png.js` — 8비트 RGB·RGBA, 다섯 행 필터) 잘라 JPEG 으로 만든다. 고친 뒤 같은 화면에서 두 번 짚어도 화면이 그대로였다. CLI 333건 통과(PNG 필터 다섯 가지 왕복·거절, 실 터널에서 clip 없는 캡처와 잘라 낸 크기)
+- **FE**(Dvely_FE #212, main): 설정 > 기기 화면 공유에 짚기 피드백 절(상태 탭·카드·자세히·프롬프트 복사·받기/받지 않기/고침 표시/확인/다시 열기), 링크의 "새 피드백 N", 살아 있는 링크가 있으면 10초 폴링. 로컬 BE 로 받기 → 복사 → 고침 → 손님 뷰어 알림 → 새 피드백 10초 안 반영까지 실측
+
+## 4.74 짚기 피드백 — CLI iOS 요소 풀기 (Issue #682 PR-3, 2026-11-17)
+
+- **무엇이 되나**: `qeploy share ios` 도 짚기에 답한다(HELLO `features: ["pin"]`). 웹·Android 와 같은 모양의 기술 — 화면(번들 ID·앱 이름·내비게이션 제목), 요소(AX 종류·레이블·`accessibilityIdentifier`·테두리), 이름 있는 바깥 요소, 소스 후보, 잘라 낸 이미지, 화면. 서버·뷰어 코드 변경 없음(서버는 `bundleId`·`appName` 을 이미 받는다)
+- **구현**(`agent-tools/packages/cli/src/share/ios/pin.js`, `ios/axe.js` `screenshot()`, `ios/session.js` `resolvePin`)
+  - AXe `describe-ui`(입력과 같은 줄) + `axe screenshot`(옆에서, 임시 파일은 지움). 요소 고르기는 Android 규칙에 iOS 를 더했다 — 이름 없는 컨트롤(스위치 손잡이)·글자는 이름 있는 컨트롤로 올리고, 앱 루트·스크롤 막대는 고르지 않는다
+  - **입력란의 값은 보내지 않는다**(보안 입력란의 점도). 보안 입력란은 `SecureTextField` 로 표시
+  - 컴포넌트 이름은 없다. 접근성 트리에는 역할만 있다(SwiftUI `struct SaveButton` → `Button`, 실측)
+  - 소스 후보 id 패턴에 SwiftUI `.accessibilityIdentifier("…")`·UIKit `= "…"`·스토리보드/xib `identifier="…"`·React Native `testID` 를 더하고, `.storyboard`·`.xib` 를 찾는 파일에 넣었다(웹·Android 에도 그대로 적용된다)
+- **실측**(로컬 서버 + 실제 `qeploy share ios` + Xcode 프로젝트 없이 `swiftc` 로 빌드한 SwiftUI 예제 앱, 전용 시뮬레이터 iPhone 17 Pro·iOS 26.5, AXe 2.0.4)
+  - 폰 크기 손님 뷰어(390×844)에서 저장 버튼을 짚음 → `<Button> "저장"` 테두리 → 글을 써 보냄(#39) → 기기 터미널에 알림 → 주인이 받음 → `qeploy feedback show 39`: `화면: iOS · dev.qeploy.acme (프로필)`, `id saveButton`, 소스 후보 `Acme/SaveButton.swift:7`(id)·`:5`(텍스트), 잘라 낸 버튼 이미지
+  - 비밀번호 칸을 짚으면 `SecureTextField` + `id passwordField` 만 나오고 점은 나오지 않음. 스위치 글자·손잡이 → `CheckBox "알림 받기"`. 아래 빈 곳 → `NO_ELEMENT`
+  - 짚기 하나에 약 0.4~0.7초(트리 0.2~0.45초와 스크린샷 0.25초를 함께)
+- **테스트**: CLI 348건 통과(새 15 — 트리 읽기·고르기·제목·기술·입력값 비노출·번들 ID 조건·소스 후보 패턴·스크린샷 배율·돌아간 화면·트리 실패 시 그림만·스크린샷 임시 파일 정리, 실 터널에서 탭 뒤에 트리를 읽고 시뮬레이터에 입력을 보내지 않음)
+- **남은 것**: 실제 iPhone(제외 범위), Flutter·게임처럼 접근성 트리가 비는 화면은 그림만 간다
+
+
+
+## 4.75 짚기 범위 — 범위 사다리·화면 전체 (Issue #694 PR-2, 2026-11-17)
+
+설계 §15(PR #695). 짚기가 "한 점 → 가장 안쪽 요소 하나" 에서, 짚은 뒤에 범위를 고르는 구조로 바뀌었다. 대회 전 범위는 웹 범위 사다리 + 세 플랫폼의 화면 전체 + 고른 범위가 주인·에이전트 쪽에 그대로 나오는 것까지다.
+
+- **기기(CLI)**
+  - HELLO `features`: 웹 `["pin","pin-scope","pin-screen"]`, Android(adb)·iOS `["pin","pin-screen"]`. WELCOME 의 `pinResultMax`(16384~49152)만큼 결과를 맞추고, 모르는 서버에는 16KiB
+  - 웹 점 짚기는 `element` 옆에 `scopes`(6칸까지, 마지막은 화면)·`defaultScope: 0`. 페이지 안에서 요소를 먼저 정한 뒤 바깥 칸을 400ms 예산 안에서 모은다 — 덩어리(`form`·`section`·`nav`·`li` 등, role·안정적인 id), 컴포넌트 루트(React fiber·Vue 3). 테두리 면적 차 10% 이내는 한 칸(예: 버튼과 `SaveButton`), 화면 80% 이상은 화면 칸. 칸 글은 aria-label 이나 그 노드에 직접 쓰인 글만 60자
+  - 화면 전체 짚기 `{probeId, screen:true}` → 요소 없이 `screen`·`scopes:[화면]`·화면 그림(잘라 낸 그림 0바이트). 세 플랫폼
+  - 결과가 상한을 넘으면 바깥 칸부터 덜어 내고 요소 칸·`element` 는 남는다
+- **서버**
+  - `config.pinCaps` 는 기기가 알린 짚기 기능만. 화면 전체는 `pin-screen` 이 있을 때만, 끌기(`rect`)는 아직 막고 `unsupported`(옛 CLI 는 모르는 짚기를 버려 5초 timeout 까지 자리를 잡았다)
+  - 결과 JSON 상한 48KiB, `PinResultSanitizer` 가 칸을 아는 종류만·6칸·60자로 다시 만들고 화면 칸의 테두리는 늘 화면 전체. 화면 칸 하나뿐인 답도 "찾음"
+  - 뷰어 `pin` 에 `scopes:[{kind,label,bounds}]`·`defaultScope`. 칸 이름은 서버가 만들고(`폼 #profile`·`컴포넌트 ProfileForm`·`화면 전체`), **손님에게는 바깥 칸의 컴포넌트 이름을 넣지 않는다**
+  - `pin-submit` 의 `scope` 를 저장(`element_json` 에 `v:2`·`scope`), **기기 알림·목록·상세의 `label` 이 고른 범위의 이름**(`selectedLabel`). 잘라 낸 그림도 고른 범위 — 요소면 기기 것, 화면이면 화면, 그 밖은 서버가 화면 JPEG 에서 테두리 + 여백으로 자른다(`ScopeCrop`, ImageIO, 긴 변 800px)
+  - 프롬프트: `- 고른 범위:` 줄, 화면에서 읽은 글(페이지 제목·요소 글자·고른 칸의 글)은 "화면에서 읽은 글" 펜스 블록으로 옮겼다(요약에는 종류·선택자·경로만). 컴포넌트를 골랐으면 그 파일의 소스 후보를 앞으로
+- **뷰어**: 데스크톱은 고른 테두리 바로 위(자리가 없으면 아래)에 범위 막대, 폰(좁은 화면·터치)은 시트 맨 위. 칸에 마우스·포커스가 가면 점선으로 미리 그림, Alt+↑↓(글 칸 안에서도), 범위를 넓히면 "처음 짚은 것: …" 과 옅은 원래 테두리. 안내 막대와 시트(사다리가 없는 Android·iOS 결과)에 "화면 전체". 내 피드백 목록 이름도 고른 범위
+- **실측**(로컬 서버 + 실제 `share web --viewport 390x844` + Vite·React 19 예제, 헤드리스 데스크톱 뷰어)
+  - 저장 버튼을 짚으면 0.11초에 `[<button> "저장" · SaveButton] [폼] [본문] [화면 전체]`(손님 화면). 폼에 마우스를 올리면 폼 범위를 점선으로, 고르면 "폼 · 처음 짚은 것: <button> 저장", Alt+↑↓ 가 글 칸 포커스 중에도 동작하고 글은 그대로
+  - 보내면 주인 터미널 `피드백 #40 · 손님 '민지' · 컴포넌트 ProfileForm · "…"`. 받은 뒤 `qeploy feedback show 40`: `- 고른 범위: 폼 … · 컴포넌트 ProfileForm — 짚은 요소를 품은 범위를 골랐다`, 화면에서 읽은 글 블록, 잘라 낸 그림은 폼 + 여백(366×127, 서버가 자름)
+  - "화면 전체" → 주인 터미널 `화면 전체`, 프롬프트 `- 짚은 요소: 없음 — 화면 전체를 짚었다`, 그림은 화면 그대로(390×844). iOS 시뮬레이터 공유에서도 0.6초
+- **테스트**: 서버 기기 공유 95건(새 19 — `pinCaps`·WELCOME 상한, 화면 전체·끌기 막기, 칸 이름·손님 컴포넌트 이름 없음, 48KiB 경계, 칸 정리·화면 칸만의 답·고른 범위 이름, 고른 범위 잘라 내기(실 소켓 통합 1 포함), 프롬프트 고른 범위·화면 전체·화면 글 펜스·후보 순서), CLI 367건(새 19 — 기능 알림, `pinResultMax`, 화면 전체 세 플랫폼, 사다리 합치기·80%·6칸·예산 초과에도 요소, 덜어 내기 순서). 서버 전체는 이 Mac 의 git 환경 때문에만 깨지는 `ContainerGitCredentialsHardeningTest` 4건 말고 통과
+- **남은 것**: Android·iOS 범위 사다리(PR-3), 끌기 영역·빈 자리(PR-4), 여러 곳 ①②·번호 그린 화면(PR-5), 같은 것 모두·글자 일부(PR-6), FE 의 "처음 짚은 것" 표시(Dvely_FE)
+## 4.76 짚기 범위 — Android·iOS 범위 사다리 (Issue #694 PR-3, 2026-11-17)
+
+웹에만 있던 범위 사다리(§4.75)를 Android·iOS 에도 넣었다. 두 플랫폼은 화면이 노드 트리로 오므로, 공통 순수 함수 `agent-tools/packages/cli/src/share/scope.js`(`buildLadder`)가 같은 규칙으로 칸을 만든다(설계 §15.3·§15.12).
+
+- **규칙**(웹과 같다): 요소 → 무언가를 말하는 바깥 노드 → 화면. 면적 차 10% 이내는 한 칸(더 많이 말하는 이름), 화면 80% 이상은 화면 칸, 6칸. 여기에 **앞 칸보다 작은 상자는 칸이 아니다**를 더했다 — SwiftUI 가 Section 의 id 를 줄마다 그 줄보다 작은 상자(338×28 < 스위치 줄 370×52)에 붙이는 것을 실측에서 봤다
+- **Android**: 앱 `resource-id`·content-desc 가 있거나 누를 수 있는 레이아웃, `RecyclerView`·`ListView`, 앱 자신의 클래스(컴포넌트 칸). `android:id/content` 같은 플랫폼 틀은 칸이 아니다
+- **iOS**: `AXUniqueId`·레이블이 있는 묶음, 셀·목록. 보안 입력란은 칸이 아니다. SwiftUI 는 바깥 묶음에 이름이 없어 사다리가 [요소, 화면] 뿐인 경우가 많고, `.accessibilityElement(children: .contain)` + `.accessibilityIdentifier` 를 붙이면 칸이 생긴다
+- 두 플랫폼 모두 HELLO `features` 에 `pin-scope`
+- **넓은 칸의 소스 후보**: iOS·Android 에는 컴포넌트 이름이 없어, 사람이 넓힌 칸이 코드 어디인지 알 길이 없었다. CLI 가 넓은 칸의 id 도 프로젝트에서 찾아 후보에 `scope`(칸 번호)를 달고(`findSourceHints` `scopeIds`, 칸마다 한 곳), 서버가 이를 남겨 프롬프트에서 고른 칸의 후보를 맨 앞에 "(고른 범위)" 로 둔다. 순서는 컴포넌트 → 요소 id → 넓은 칸 id → 보이는 텍스트(5개까지)
+- 서버 칸 이름 사전에 Android 뷰 클래스·iOS 종류를 더했다(`LinearLayout`·`Group` → 묶음, `RecyclerView`·`Table` → 목록, `CardView` → 카드, `Cell` → 항목 등). ARIA `role=group` 도 "입력 묶음" 이 아니라 "묶음"
+- **실측**(로컬 서버 + 실제 `share iOS` + 전용 시뮬레이터, 예제 Acme 를 카드형 VStack 에 id 를 붙여 다시 빌드 — `demo-apps/pin-ios`)
+  - 21×14pt 저장 버튼을 짚으면 0.53~0.63초에 `[<Button> "저장"] [묶음 #profileForm] [화면 전체]`. 묶음을 고르면 "처음 짚은 것: <Button> 저장"
+  - 보내면 주인 터미널 `묶음 #profileForm`, 받은 뒤 프롬프트 `- 고른 범위: 묶음 Group#profileForm`, 소스 후보 1번 `Acme/ProfileScreen.swift:28 — 요소 id(고른 범위)`(그 카드의 `accessibilityIdentifier("profileForm")` 줄), 그림은 서버가 화면에서 자른 카드(575×320)
+  - Android 는 디스크 여유(4.4GB) 때문에 에뮬레이터를 띄우지 않았다. 실측 덤프 모양의 픽스처(목록 · 앱 클래스 카드 · 버튼)로 검증
+- **테스트**: CLI 378건(새 11 — `buildLadder` 규칙·좁아지는 상자, Android 목록·카드·라벨 들어 올리기, iOS 이름 없는 SwiftUI·이름 있는 묶음·셀·목록·내비게이션 막대·보안 입력란, 넓은 칸 id 후보), 서버 기기 공유(후보 `scope` 정리, 고른 칸 후보 순서, 칸 이름 사전)
+- **남은 것**: 끌기 영역·빈 자리(PR-4), 여러 곳 ①②(PR-5), 같은 것 모두·글자 일부(PR-6)
+## 4.77 짚기 범위 — 끌기로 영역, 빈 자리의 둘레 (Issue #694 PR-4, 2026-11-17)
+
+설계 §15.4. 짚기가 점 하나에서 사각형 영역까지 넓어졌다. "이 구역 정렬이 안 맞아요"(여러 요소에 걸친 영역)와 "여기에 넣어 주세요"(빈 자리)를 표현한다.
+
+- **뷰어**: 짚기 모드에서 10px 넘게 끌면 점선 사각형, 놓으면 그 영역을 짚는다(1% 보다 가는 선은 무시). 폰은 무대에 `touch-action: pinch-zoom`, 두 번째 손가락이 닿으면 사각형을 버리고 확대로. 끌기 뒤의 click 은 짚기가 아니다. 안내 "누르면 요소, 끌면 영역". 시트는 "안의 요소 N개 · 가운데: …", 빈 자리면 "빈 자리 — 둘레: 위 <h2> 요금제 · 아래 …", 빈 곳을 탭했어도 둘레
+- **서버**: 끌기는 기기가 `pin-region` 을 알릴 때만 PIN_PROBE `{probeId, rect}`(화면 안, 변 0.5% 이상 — 아니면 `error`). 결과의 `scopes[0]` 은 `{kind: region, members: N}`(칸 이름 `영역 · 요소 N개`·`빈 자리`), `members`(12개·글 60자)·`empty`(기기 값 — 목록이 덜어졌거나 다 못 셌을 수 있어 다시 계산하지 않는다)·`near`(네 방향 4개, 빈 곳 탭 실패에도). 뷰어에는 요소 수·`empty`·둘레 이름(`위 <h2> "요금제"`)만 가고 글자 목록은 가지 않는다. 고른 범위가 영역이면 그림은 기기가 사각형으로 자른 것
+- **프롬프트**: `- 고른 범위: 영역 · 안의 요소 3개: \`h2\` · \`p\` · \`a#change\` — 그 영역 전체(요소들의 배치·간격)에 대한 글이다`, 빈 자리면 `빈 자리 · 위 \`h2\` · 아래 \`footer\` — 이 자리에 무언가를 넣거나 옮겨 달라는 글일 수 있다`, 빈 곳 탭이면 `- 둘레:` 줄. 영역 가운데 요소는 `- 영역 가운데 요소:`. 요소들의 글자는 "화면에서 읽은 글"(`영역 안 1: …`, `둘레 위: …`). 영역을 품은 칸을 고르면 "끈 영역을 품은 범위를 골랐다"
+- **기기(CLI, 세 플랫폼 `pin-region`)**: 영역 안 요소(넓이 60% 이상이 안, 누를 수 있는 것 안의 글자는 빼고, 읽는 순서, 12개), 영역을 품은 칸(영역의 90% 이상을 품은 가장 작은 것부터 화면까지, 사다리 규칙 그대로), 가운데 점의 요소, 비었으면 네 방향 둘레(거리 포함). Android·iOS 는 공통 `scope.js`(`buildRegion`·`nearAround`·`readingOrder`). 웹은 페이지 안에서 겹치는 요소만 따라 내려간다(열린 shadow root 포함, 2,000개·400ms). 그림은 사각형 + 여백
+- **덧붙여 고친 것**
+  - 웹: 화면 80% 이상을 덮고 누를 수 없고 자기 글이 없는 틀(앱 루트 `div` 등)을 탭하면 "빈 곳"(`NO_ELEMENT` + 둘레). 전에는 앱 전체를 한 요소로, 페이지의 모든 글을 그 이름으로 보냈다. Android·iOS 와 같은 규칙
+  - 웹: `contenteditable`(과 그 안)에 친 글을 요소 이름으로 보내던 것을 막았다. 이름은 `aria-placeholder`·`placeholder`·`title` 로만(§14 "입력란에 친 값은 보내지 않는다")
+- **실측**(로컬 서버 + 실제 `share web --viewport 390x844` + Vite·React 예제, 헤드리스 데스크톱 뷰어)
+  - 요금제 카드를 끌면 0.35초에 `[영역 · 요소 2개] [본문] [화면 전체]` → 보내면 주인 터미널 `영역 · 요소 2개`, 프롬프트 `영역 · 안의 요소 2개: \`h2\` · \`p\``, 그림은 끈 사각형(772×256)
+  - 아래 빈 곳을 끌면 0.34초에 "빈 자리 — 둘레: 위 <p> 지금은 무료…" → 주인 터미널 `빈 자리`, 프롬프트 `빈 자리 · 위 \`p\``
+  - 앱 틀 위를 탭하면 앱 전체가 아니라 "요소를 찾지 못함 · 둘레: 위 <p> …"
+- **테스트**: CLI 408건(새 30 — 영역 읽기 세 플랫폼, 빈 자리 둘레, 끌기 경로, 덜어 내는 순서, 앱 틀 = 빈 곳, contenteditable), 서버 기기 공유 107건(새 10 — `pin-region` 일 때만·사각형 검사, 영역·빈 자리·둘레 메시지와 이름, 기기의 `empty` 따르기, 프롬프트 영역·빈 자리·탭 둘레·품은 범위, 영역 그림)
+- **남은 것**: 여러 곳 ①②·번호 그린 화면(PR-5, 마이그레이션), 같은 것 모두·글자 일부(PR-6)
+## 4.78 짚기 범위 — 여러 곳 ①②, 번호를 그린 화면 (Issue #694 PR-5, 2026-11-17)
+
+설계 §15.5·§15.9·§15.10. 한 피드백에 짚은 곳을 다섯 개까지 담는다. "이 버튼을 저 제목 옆으로", "①의 여백을 ②처럼" 같이 두 곳 이상의 관계를 말한다. Flyway **V77**.
+
+- **뷰어**: 시트의 "+ 더 짚기"(데스크톱은 Shift+클릭·Shift+끌기) 다음 탭·끌기가 새 곳이 된다. 곳마다 따로 짚고 범위를 고른다. 무대에는 곳마다 번호 배지(①②…)와 옅은 테두리, 시트에는 곳 목록(번호를 누르면 글 커서 자리에 ①을 넣고, 이름을 누르면 그 곳을 다루고, × 로 뺀다). 짚기마다 `ref` 를 붙여 답을 그 곳에 짝짓는다(답 개수로 마지막 짚기만 알던 방식 대신). 곳마다 화면 지문을 비교해 다르면 "화면이 바뀌었습니다. 앞의 짚기 N개를 지우고 새로 시작할까요?"(앞의 것 지우기 / 이 곳 빼기). 글을 쓰는 동안 1분에 한 번 `pin-keep`. 보낼 때 `marks:[{probeId, scope}]`, 서버에 없는 곳은 `pin-missing` 을 받아 그 곳만 다시 짚는다. 내 피드백은 "① 폼 외 1곳"
+- **서버 보관**: 짚기 결과를 보는 사람마다 5개, 공유 하나에 20개(넘으면 가장 오래 쉬고 있는 사람의 가장 오래된 것부터). 지금까지는 공유 전체 5개라 다른 사람이 짚으면 내 결과가 밀려날 수 있었다. 같은 `ref` 의 새 결과가 옛 결과를 대신한다. 5분 두고, 다시 짚거나 `pin-keep` 이면 받은 때부터 15분까지 늘린다. 잘라 낸 그림은 256KiB 로 줄여 두고, 같은 화면의 화면 그림은 가장 나중 결과에만 둔다. `pin-submit` 의 `marks` 는 모두 있을 때만 가져가고(옛 `{probeId}` 모양도 받는다), 하나라도 없으면 `{type:"pin-missing", probeIds}`
+- **화면 지문**(`view`): 서버가 기기의 화면 JPEG 로 만든다(설계는 기기가 만들게 했다 — CLI 를 고치지 않아도 되고 옛 CLI 에도 된다). `screen` 은 화면 종류(경로·URL·패키지·Activity·번들 ID, iOS 는 제목, 방향)의 SHA-256 앞 12자 — 손님에게 경로가 가지 않는다. `dhash` 는 64비트, **세로 이웃 비교**(8×9 칸 밝기, 차 2 이하는 같음). 가로 이웃 비교는 가로 띠로 된 앱 화면의 스크롤을 못 알아봤다(예제 앱 720px 스크롤에 8비트) — 세로 비교는 같은 화면 0~1, 4px 1, 40px 이상 24비트 넘게
+- **저장(V77)**: `element_json` TEXT → MEDIUMTEXT. ②부터는 `marks:[{n, probe, scope, peers}]`(①은 지금처럼 맨 위 필드). `device_share_feedback_images.annotated`(곳마다 테두리와 번호를 그린 화면 — 서버가 5×7 점 숫자로 그린다, 글꼴 불필요). 새 테이블 `device_share_feedback_mark_images(feedback_id, mark_no, crop)`(②부터 곳마다 고른 범위 그림)
+- **API**: 상세에 `hasAnnotated`·`marks:[{n, label, hasCrop}]`. 이미지 `…/image?kind=annotated`, `…/image?kind=crop&mark=2`(mark 1~5, crop 만). 목록·상세·기기 알림의 `label` 은 여러 곳이면 "① 컴포넌트 ProfileForm 외 1곳"
+- **프롬프트**: 여러 곳이면 `- 짚은 곳 N개(번호를 그린 화면 이미지와 같은 번호)` 아래 곳마다 한 줄(`① 폼 \`form#profile\` · 컴포넌트 \`ProfileForm\``, `② 영역 · 안의 요소 2개: …`, `③ 빈 곳(…) · 둘레: …`, 화면 전체)과 처음 짚은 것·컴포넌트. 소스 후보는 곳마다 두 개, 합쳐서 다섯 개까지 번호를 달아. 화면 글도 번호를 달아("① 짚은 요소: 저장"). 한 곳이면 지금 프롬프트 그대로
+- **CLI·MCP**: `qeploy feedback show` 는 여러 곳이면 곳마다 `41-2.jpg`… 와 번호 그린 화면 `41-screen.jpg` 를 저장한다. MCP `qeploy_share_feedback_get` 은 ① 그림 + 번호 그린 화면 + 곳마다 그림 3장까지
+- **실측**(로컬 서버 + 실제 `share web --viewport 390x844` + Vite·React 예제, 헤드리스 데스크톱 뷰어 두 개)
+  - ① 저장 버튼(0.44초) → Alt+↑ 로 폼, ② Shift+끌기로 요금제 카드(0.34초) → 배지 ①② · 목록 `폼` / `영역 · 요소 2개`. 번호를 눌러 "①의 여백을 ②처럼 넓혀 주세요" → 주인 터미널 `① 컴포넌트 ProfileForm 외 1곳`, `feedback show` 가 58.jpg·58-2.jpg·58-screen.jpg(번호 그린 화면)와 위 프롬프트를 저장
+  - 손님이 ① 을 짚은 뒤 주인(제어 링크)이 페이지를 스크롤하고 손님이 Shift+탭 → "화면이 바뀌었습니다…" → "앞의 1개 지우기" 로 새 곳만 남음
+- **테스트**: 서버 기기 공유 125건(새 18 — `ref` 를 모든 답에, 보는 사람 몫·공유 상한·같은 `ref` 대신하기, `pin-keep` 15분 상한, 모두 있을 때만 가져가기, 화면 지문과 같은 화면 그림 하나, 큰 그림 줄이기, dHash(같은 화면·스크롤·띠 화면·4px), 번호 그린 화면, 여러 곳 이름·프롬프트, 끝까지(저장·상세 marks·mark=2·annotated·pin-missing)), CLI 410건(새 2 — 여러 곳 그림 저장, MCP 번호 그린 화면·곳마다 3장)
+- **남은 것**: 같은 것 모두·글자 일부(PR-6), FE(Dvely_FE)의 여러 곳·번호 그린 화면 보기
+
+## 4.79 서버 프리뷰에서 짚어 대화에 붙이기 — 브리지·계약·프롬프트 (Issue #575 BE PR-1, 2026-11-26)
+
+설계 §16. 기기 화면 공유(§14·§15) 없이도, 프로젝트 화면의 서버 프리뷰에서 요소를 짚어 대화에 붙이면 Qeploy 의 계획·CODE 에이전트가 그 요소를 근거로 고친다. Flyway **V78**. #576(프리뷰 전용 오리진)을 기다리지 않는다 — 이유는 §16.2.
+
+- **브리지**: `src/main/resources/preview/pin-bridge.js`. 게이트웨이가 HTML 문서 head 에 경로 shim 다음으로 넣는다(`qeploy.preview.pin-bridge-enabled`, 기본 켜짐). `inspectPoint` 는 CLI `pin-web.js` 의 함수를 글자 그대로 옮겼고 `PreviewPinBridgeSyncTest` 가 같은지 본다. 부모 창의 `hello`·`hover`·`probe`(점·사각형·화면)·`scroll` 에만 답한다. production 빌드의 줄인 컴포넌트 이름(`Xe`)과 파일 위치는 보내지 않는다
+- **계약**: `POST /conversations/{id}/messages` 의 `pins`(5개까지, `{result, scope?}`). `PinResultSanitizer` 로 다시 만들고, 브리지가 내지 않는 `sourceHints`·컴포넌트 `file`·`line` 은 버린다. 하나라도 틀리면 400 — 태스크를 열기 전에 정리하므로 메시지·태스크가 남지 않는다. 응답·목록 `pins: [{position, label}]`
+- **저장(V78)**: `chat_message_pins(message_id, position, label, element_json)` — PK (메시지, 번호), 메시지 FK CASCADE(대화 영구 삭제·휴지통 정리·탈퇴가 함께 지운다). 목록은 칩 이름만 읽는다(JDBC)
+- **프롬프트**: `FeedbackPromptRenderer.renderPinned` 를 떼어 내 같이 쓴다. 계획에는 지금 요청에만 "## 프리뷰에서 짚은 곳" 블록, 지난 요청에는 "(프리뷰에서 N곳 짚음)". CODE 에는 계획의 지시 뒤에 같은 블록(`CodeAgentService.withPreviewPins`). 화면 글은 펜스 블록 안에만
+- **실측**(브리지만): 실제 Chrome 에서 CSP sandbox iframe(오리진 `"null"`) 안의 브리지가 부모의 `hello` 에 `ready`, 「저장」 버튼 짚기에 사다리 `button.save` → `form#profile` → 화면, 끌기 영역에 안의 요소 5개, 화면 전체, 입력란의 친 값은 결과에 없음, 형식이 틀린 `id` 에는 답 없음
+- **로컬 끝까지 실측**(BE 이 브랜치 + FE `feature/preview-pin` + 예제 앱 컨테이너를 가리킨 ACTIVE 프리뷰 세션, 실제 게이트웨이 경유): 짚기 버튼 켜짐(브리지 `ready`) → 「저장」 위 점선 테두리 → 눌러 ① · Alt+↑ 로 `폼 #profile` → Shift+누르기로 ② 「요금제」 → Alt+↑ 로 `구역` → 입력창 칩 ①② → Esc. 같은 모양으로 메시지 API 에 보내 201·`pins` 칩, 꾸민 결과는 400, 계획 이력·CODE 블록 확인. 브리지 한 번 묻기 6ms
+- **실측에서 고친 것**: 브리지가 읽는 `location` 은 게이트웨이 경로라 **프리뷰 열람 토큰**이 "화면:" 줄로 저장·프롬프트에 나갔다. 서버(`PreviewPinService.appPath`)와 브리지(`cleanScreen`) 모두 `/api/v1/previews/{sid}/{token}` 을 걷어 앱 경로(`/`, `/settings?tab=1`)로 바꾼다
+- **테스트**: 게이트웨이(브리지가 shim 뒤에 한 번, `</script` 없음), 브리지 동기화, `PreviewPinServiceTest` 8(열람 토큰 걷기, 사다리 칸·6개 거절·하나 틀리면 전부 거절·꾸민 필드 버림·펜스 밖으로 화면 글이 안 나옴·태스크로 찾기), 계획 이력(지금 요청에만 블록), CODE 지시에 블록, 실 MySQL 통합 4(저장·칩·태스크로 찾기, 목록 칩과 계획 블록, 대화를 지우면 함께, 틀린 짚기는 메시지·태스크를 남기지 않음)
+- **남은 것**: AI 키가 있는 계정으로 "짚고 더 크게 → 그 버튼만 바뀜"(에이전트 실행까지), 잘라 낸 그림·소스 후보(§16.7). FE 는 Dvely_FE #211 PR
+
+## 4.80 짚기 범위 — 같은 것 모두 · 고칠 글 (Issue #694 PR-6, 2026-11-26)
+
+설계 §15.3(peers)·§15.7(문장 칸). 사례 3("카드마다 그림자가 진해요")과 사례 8("'저장하기'를 '저장'으로"). 마이그레이션 없음.
+
+- **웹(CLI `inspectPoint`, 프리뷰 브리지에 그대로)**: 요소·덩어리·컴포넌트 칸마다 같은 부모 아래 같은 모양 형제가 둘 이상이면 `peers: {count, bounds[≤20]}`. 같은 모양은 같은 컴포넌트, 없으면 같은 태그 + 안정적인 클래스(클래스 없는 `div` 는 모양이 없다, `li`·`tr`·`article` 은 태그만으로). 같은 크기로 합친 바깥 노드에서도 센다(`li > a` 메뉴). 짚은 점이 글자 위면 `caretPositionFromPoint` 로 그 문장(200자)을 요소 칸 앞 `kind: "text"` 칸으로 두고 `defaultScope` 는 요소 칸(1). 입력란·`contenteditable` 안에서는 만들지 않고, 캐럿이 다른 줄로 붙으면(점이 그 문장 위가 아니면) 버린다. `fitResult` 는 `peers.bounds` 를 가장 먼저 덜고, 덜 때 요소·문장·영역·화면 칸은 남긴다
+- **서버**: `PinResultSanitizer` 가 `peers`(2 이상, 테두리 20개)와 문장 칸 글(200자)을 받는다. 뷰어 `pin` 의 `scopes[]` 에 `peers`. `pin-submit` 의 `peers` 를 고른 칸에 같은 것이 있을 때만 저장. `placeLabel` 이 `같은 것 N개 모두 · …`, 프롬프트가 `같은 것 N개 모두(…) — 한 곳이 아니라 이 모양 전부를 고치라는 뜻이다`, 문장 칸은 `고칠 글` + 화면 글 `고칠 글:`
+- **뷰어**: 범위 막대 끝에 `같은 것 N개` 토글(글 칸 밖에서 A), 켜면 나머지를 점선으로, 보낼 때 `marks[].peers`. 같은 것이 없는 칸으로 옮기면 꺼진다
+- **프리뷰 짚기**: 메시지 `pins[].peers`, FE 덮개(Dvely_FE)의 같은 토글·점선·칩 이름
+- **실측**
+  - 기기 공유(실제 `share web` + 로컬 서버 + 손님 뷰어): 카드 안 「고르기」 → 사다리 `글자 "고르기"` · `<button>` · `항목` · `목록` · `화면 전체` + `같은 것 3개` → 켜면 나머지 카드 점선 → 보내면 주인 터미널 `같은 것 3개 모두 · 항목`, 프롬프트 같은 줄. 문단의 둘째 문장 → `글자 "팀원을 3명까지 초대할 수 있습니다."` → 프롬프트 `고칠 글`
+  - 프리뷰 + 실제 Claude Code(사용자 키): 머리글 메뉴 「주문」 짚고 `같은 것 3개 모두` → "메뉴 글자를 모두 굵게" → 계획이 "all 3 of the same kind" 로 읽고 `nav.main-nav > ul > li > a` 전부로 지시 → 바뀐 것은 공통 규칙 `.main-nav a`·`.main-nav a.active` 의 `font-weight` 둘(12초)
+- **테스트**: CLI 420(새 — 같은 것 셋: 클래스·컴포넌트·`li > a`, 맨 `div` 없음, 문장 칸·입력란·떨어진 캐럿, `fitResult` 두 개, `resolveWebPin` 전달), 서버(검사기 3, 프롬프트 3, 기기 공유 끝까지 1), FE 3
+- **남은 것**: Android·iOS 의 같은 것 → §4.81. ("웹 textarea 를 짚으면 NO_ELEMENT" 는 실측 좌표가 textarea 바로 위였던 것으로, 결함이 아니었다)
+
+## 4.81 짚기 범위 — Android·iOS 의 같은 것 모두 (Issue #694 PR-6 모바일, 2026-11-26)
+
+설계 §15.3·§15.16 "PR-6 모바일". CLI 만 바뀐다(서버·뷰어는 §4.80 그대로 `peers` 를 받는다).
+
+- `scope.js`: `buildLadder`·`buildRegion` 에 `nodes`·`sameShape`. 칸의 노드(와 같은 크기로 합친 바깥 노드)의 형제 중 같은 모양이 둘 이상이면 `peers: {count, bounds[≤20]}`
+- Android: 같은 클래스 + 같은 앱 `resource-id`, 없으면 목록 안의 같은 클래스. iOS: 같은 `AXUniqueId`, 또는 둘 다 `Cell`
+- **iOS 이름 없는 행**: 실제 iOS 26 SwiftUI `List` 의 행은 이름 없는 `Group` 이라 행 칸이 없다. 요소 칸에 한해 같은 모양의 형제 행을 찾아 행마다 같은 자리의 같은 종류 요소를 센다(`rowPeers`)
+- 실측: 전용 시뮬레이터의 3행 SwiftUI `List`(임시 앱, 실측 뒤 지움) → 「고르기」·「팀」 모두 `peers 3/3`. Android 는 픽스처(디스크 여유로 에뮬레이터 못 띄움)
+- 테스트: CLI 425(새 5 — Android 목록 카드·같은 `resource-id`·플랫폼 id 제외, iOS `Cell`·이름 없는 행, 규칙 없으면 세지 않음)
+
+## 4.91 에이전트 커밋 메시지 — 계획 요약을 제목으로 (Issue #599, 2026-11-18)
+
+에이전트가 사용자 저장소의 preview 에 남기는 커밋이 늘 `feat: apply Qeploy Agent task <taskId>` 였다. 저장소 이력만 봐서는 무엇을 바꿨는지 알 수 없었다. 이제 계획의 CODE 스텝 사용자 요약(`userSummary` — 승인 카드에 나가는 그 문장)을 제목으로 쓴다.
+
+```text
+할 일 추가·완료·삭제가 되는 한 페이지 앱을 만듭니다
+
+- 할 일 추가·완료·삭제가 되는 한 페이지 앱을 만듭니다
+- 다크 모드를 더합니다
+
+Qeploy-Task: 3f9a1c2b7d4e
+```
+
+- **만드는 곳은 `AgentCommitMessage` 하나다.** 서버 측 git(`ServerPreviewBranch` → JGit)과 컨테이너 git(`PreviewBranchPushService`) 두 경로가 모두 쓴다. 이 둘을 부르는 다섯 곳(배포 스텝 3곳, 결과 승인 게이트, 저장소 연결 승인, 결과 승인 뒤 미룬 push)은 그대로 taskId 만 넘긴다
+- **제목**: 첫 CODE 스텝 요약. 줄바꿈·탭은 한 칸으로, 제어 문자와 서식 문자(U+202E 양방향 재배치 등)는 지운다. 72자(코드 포인트)를 넘으면 71자 + `…`
+- **본문 목록**: CODE 스텝이 둘 이상이거나 제목을 잘랐을 때만. 항목마다 200자, 10개까지
+- **마지막 줄**: `Qeploy-Task: <taskId>` 트레일러. `git log --format='%(trailers:key=Qeploy-Task)'` 로 읽힌다. 결과 승인 범위(§4.37)도 이 줄로 다른 작업·거절된 작업의 커밋을 가린다(옛 제목 형식도 계속 읽는다)
+- **요약이 없으면 예전 제목**에 같은 트레일러를 붙인다. plan 이 지워졌거나(완료 뒤), 옛 태스크이거나, 읽지 못했거나, 요약이 빈 경우다. `instruction` 으로는 대신하지 않는다(에이전트용 지시문이다). 메시지를 못 만든다고 push 가 실패하지는 않는다
+- **Conventional Commits 접두사는 붙이지 않는다.** 계획에 변경 종류가 없어서, 늘 `feat:` 을 붙이면 버그 수정도 feat 가 된다. 에이전트 커밋은 트레일러와 작성자(`Qeploy Agent <agent@qeploy.com>`, 그대로)로 구별한다
+- **컨테이너 경로는 메시지를 셸 문자열에 넣지 않는다.** base64 로 넘겨 컨테이너에서 풀고 `git commit -F -` 로 준다. 요약에 `'`·`$(...)` 가 있어도 명령이 깨지거나 실행되지 않는다. 앱 컨테이너는 모두 `node:20-alpine` 이라 busybox `base64` 가 있다(로컬 `node:20-alpine` 에서 바이트 일치 확인)
+- **요약은 사용자 저장소 이력에 남는다.** 저장소 연결 게이트가 만드는 저장소는 PUBLIC 이다. 요청에 이름 같은 개인 정보가 있으면 요약을 거쳐 남을 수 있다
+- 범위 밖: 사용자 지정 커밋 템플릿, 거절 REVERT 커밋 문구(`revert: preview 를 … 되돌림`)
+- API·DB·FE 계약 변경 없음. LLM 실측은 하지 않았다 — 요약은 계획 단계가 이미 만들던 필드라 새 프롬프트가 없다
+
+## 4.90 프레임워크 없이 Node 로 쓴 서버도 서버 프리뷰로 (Issue #733, 2026-11-30)
+
+12/1 본선 시연 녹화에서 에이전트가 만든 "오늘의 커피"(`node:http` + `mysql2`, `"start": "NODE_ENV=production node server.js"`)의 프리뷰가 STATIC 으로 떴다(`type=STATIC source=DETECTED`). `npx serve -s dist` 가 `POST /api/orders` 에도 index.html 을 돌려줘, 앱이 "Cannot read properties of null (reading 'order')" 창을 띄웠다. 프리뷰 DB 도 만들지 않았다.
+
+- 원인: `PreviewRuntimeDetector` 가 `start` 스크립트 **와** 알려진 프레임워크(next·express·koa·fastify·nest·hapi)가 함께 있어야 NODE_SERVER 로 봤다
+- 지금: `start` 가 있고 다음 중 하나면 NODE_SERVER — ① 알려진 프레임워크(dependencies·devDependencies, 지금과 같음) ② 서버에서만 쓰는 DB 드라이버·ORM(mysql2·mysql·pg·postgres·mongodb·mongoose·@prisma/client·sequelize·typeorm·knex·better-sqlite3·sqlite3·drizzle-orm, **dependencies 에 있을 때만**) ③ `start` 가 Node 로 파일을 직접 실행(`node server.js`·`NODE_ENV=production node …`·`node -r dotenv/config src/index.js`·`tsc && node dist/index.js`·`tsx`·`nodemon`·`bun <파일>`, `node node_modules/…` 는 제외)
+- 정적 SPA(`vite`·`react-scripts start`·`serve -s dist`·`http-server`·`bun run dev`)와 `start` 없음·깨진 package.json 은 그대로 STATIC. 저장된 설정(STORED)이 있으면 감지하지 않는 것도 그대로
+- 판정을 컨테이너 안 `node -e` 문자열에서 Java 순수 함수(`looksLikeNodeServer(String)`, Jackson 파싱)로 옮겼다. 컨테이너에서는 `cat package.json` 만 한다
+- 테스트: `PreviewRuntimeDetectorTest` 24(실제 앱 package.json, 시작 명령 9·정적 9, devDependencies 의 드라이버, 깨진 입력, 컨테이너 읽기 2), `PreviewBackendRuntimeIntegrationTest`(`-Ddocker.it=true`)에 진짜 컨테이너의 node:http+mysql2 → NODE_SERVER, vite → STATIC
+- 실측(로컬 BE + 실제 저장소 cukity/cafe-menu, 프로젝트 1719): `type=NODE_SERVER source=DETECTED` → 프리뷰 MySQL 자동 생성 → 게이트웨이로 `POST /api/orders` 201·`GET` 에 저장된 주문, 헤드리스 Chrome 으로 담기 → 주문하기 → "주문했어요 · 주문번호 2번"(페이지 오류 0)
+
+## 4.89 코딩 에이전트 기본 스킬 + 끄기 (Issue #725, 2026-11-30)
+
+사용자 키로 도는 코딩 에이전트(Claude Code·Codex CLI)에 공개 스킬 둘을 기본으로 붙인다 — 만든 웹 앱이 더 낫게 보이고 실제로 동작하게. 사용자가 끌 수 있다. 설계·실측 `docs/byok-coding-agent-design.md` "기본 스킬", API `api.md` §9.7.
+
+- 스킬: `frontend-design`(anthropics/skills @ `41bbe19`, Apache-2.0, 고치지 않고 옮김 — `LICENSE.txt` 동봉)·`qeploy-web-quality`(Qeploy 작성). 파일·출처 `src/main/resources/coding-agent/skills/`(`NOTICE.md`). `DefaultSkillCatalog` 가 기동 때 한 번 읽는다
+- 설정: `coding_agent_preferences`(V79, `user_id` PK·FK users ON DELETE CASCADE, `default_skills_enabled` 기본 1). 행이 없으면 켜짐. `GET·PUT /api/v1/agent/skills`(공통 envelope, `ai-providers` 와 같은 방식). 탈퇴 시 CASCADE(`UserWithdrawalStore.CASCADED_TABLES`)
+- 실행: `CodeAgentService` 가 `AgentSkillService.skillsFor(userId)` 로 스킬(끄면 `CodingAgentSkills.NONE`)을 정해 `CodingAgentWorkspaceBridge` → `CodingAgentExecutionService` → `CodingAgentCommand.skills` 로 넘긴다. 어댑터가 CLI 자리에 파일을 넣고(러너 `StagedTree`, 컨테이너 시작 뒤·첫 exec 전, 디렉터리 0755·파일 0644), 브리지 프롬프트에 "UI 를 만들거나 바꾸기 전에 읽고 따르라, 손님에게 확인하라는 곳은 스스로 정하고 맺음말에 한 줄로 밝혀라" 를 붙인다(Claude Code 는 두 `SKILL.md` 절대 경로와 Read 로 읽으라는 말까지, Codex 는 스스로 목록을 만드니 스킬 이름만). 끄면 파일도, Read 허용도, 경로 안내도 없다 — 플래그·프롬프트가 그대로다. API 루프(ANTHROPIC·OPENAI·GLM)는 설정을 읽지도 않는다
+- Claude Code: `/opt/qeploy-skills`(plugin 폴더) + `--allowedTools "Read(//opt/qeploy-skills/**)" --plugin-dir /opt/qeploy-skills`(프롬프트 바로 앞). **실측(2.1.316, 가짜 Messages API)**: `--bare` 에서는 모델에게 Skill 도구도 스킬 목록도 가지 않는다(도구는 Bash·Edit·Read, `--tools` 로도 못 더함). 그래서 경로를 프롬프트로 알리고 그 폴더만 Read 를 허용했다 — 스킬 Read 성공, `node --check` 유지, `/etc/passwd` Read·스킬 Edit 거부. `--plugin-dir` 는 값 하나만 받아 뒤의 프롬프트를 삼키지 않는다. `claude plugin validate` 통과
+- Codex: `/etc/codex/skills/<name>/`. **실측(0.153.2)**: `codex debug prompt-input` 과 가짜 Responses API 로 받은 `codex exec` 요청에 두 스킬이 목록(root `r1` = `/etc/codex/skills`)으로 실린다. 플래그 없음
+- 테스트: 단위(어댑터 argv·스테이징 각 CLI, 러너 tar 항목·권한·순서·실패 재시도, 프롬프트 안내, 카탈로그, 명령 toString), 엔드포인트(실 MySQL — 기본 켜짐·끄면 남음·다시 켜기·400·401·다른 사용자), `CodingAgentSkillsIntegrationTest`(`-Ddocker.it=true`, 키 없이 진짜 CLI: Claude 가 스킬 파일을 읽고 그 밖은 못 읽음, plugin validate·권한, Codex 요청에 스킬 목록)
+- **남은 것**: 진짜 모델 실측(사용자 키) — 모델이 안내대로 스킬을 먼저 읽는지, 결과 화면이 나아지는지는 아직 보지 않았다. 모델이 두 스킬 파일을 읽으면 실행마다 입력이 약 3천 토큰 는다(사용자 키 비용). FE 설정 화면은 Dvely_FE 쪽
+
+## 4.88 타임라인 생명주기 문구를 사용자 말로 (Issue #719, 2026-11-29)
+
+12/1 본선 시연 영상 준비 중 화면 점검에서 본 것. 타임라인은 이벤트 글을 그대로 보이는데 생명주기 셋이 내부 용어였고, 승인 대기 줄에 승인 ID·원시 enum(`[1695] CHANGE`)이 남아 있었다(채팅 안내는 #457 에서 이미 고쳤다). 이벤트 type 은 그대로다.
+
+- CREATED "요청을 받았습니다." · QUEUED "실행 순서를 기다리고 있습니다." · STARTED "작업을 시작했습니다."
+- 승인 대기 태스크 요약·타임라인 줄: `- 변경 사항 승인: …`(`ApprovalTypeLabel` + 요약). 승인 ID 는 `pendingApprovalId`·승인 탭이 들고 있다
+- 같은 점검의 FE 쪽(프리뷰 주소창의 열람 토큰 숨김, 진행 줄 종류별 아이콘, 우리말 라벨)은 Dvely_FE #221
+
+## 4.87 Claude Code 가 거절될 명령에 차례를 버리던 것 (Issue #717, 2026-11-29)
+
+§4.86 실측에서 본 것: 에이전트가 셸로 파일을 쓰려다(heredoc) 거절되고 `node --check` 도 거절된 뒤, 결과 요약에 "확인용 실행을 이 환경에서 허용받을 수 없었습니다" 라고 썼다(그대로 사용자 채팅에 보인다). 지시문의 "Install dependencies if you need them" 도 실제와 달랐다 — Claude 는 `acceptEdits` 라 `npm install` 이 거절되고, dev·운영 egress 에는 npm 저장소가 없다. 의존성은 끝난 뒤 브리지가 설치한다. 마이그레이션·API 변경 없음.
+
+- 지시문(`CodingAgentWorkspaceBridge.prompt(provider, instruction)`): 의존성은 package.json 에만 적고 설치하지 않기, 요약에 여기서 무엇을 돌릴 수 있었는지 쓰지 않기(앱은 끝난 뒤 프리뷰에서 열린다). Claude Code 에만 도구 안내 한 단락 — 파일은 Edit 로(빈 `old_string` 이면 새 파일), 셸 쓰기·대부분의 명령은 거절, 읽기·목록과 `node --check <file>` 는 된다. Codex 는 셸 제한이 없어 안내를 받지 않는다
+- Claude argv 에 `--allowedTools "Bash(node --check *)"`(프로퍼티 기본값·dev·prod yml). 실행하지 않는 문법 검사만 더한다. 이 플래그는 목록을 받으므로 다른 플래그 앞에 둔다(맨 끝이면 지시까지 삼킨다)
+- 실측(2.1.316, claude-opus-5-5, 같은 "할 일 앱 만들기", 하네스 `ClaudeToolRefusalMeasurementTest` — `-Ddocker.it=true` + `QEPLOY_MEASURE_TOOLS=true`, 거절 수는 `result` 줄의 `permission_denials`):
+
+| | 거절된 도구 호출 | 차례 | 비용 | 시간 | 출력 토큰 |
+|---|---|---|---|---|---|
+| 고치기 전(§4.86 첫 실행) | 2(heredoc 쓰기·`node --check`) | 7 | $0.1317 | 40.8초 | 5,058 |
+| 고친 뒤 1 | 0 | 6 | $0.0795 | 22.7초 | 2,685 |
+| 고친 뒤 2 | 0 | 6 | $0.0725 | 23.1초 | 2,810 |
+
+- 고친 뒤 두 번 모두 `ls` → Edit 셋 → `node --check app.js` 로 끝났고 요약에 실행 가능 여부가 없다. 출력이 절반인 것은 거절될 heredoc 에 파일 전체를 한 번 더 쓰던 몫이 빠져서다. 고치기 전은 한 번뿐이라 비교는 대략이다
+
+## 4.86 세션 이어 가기 실측·결정 + 실행마다 사용량 로그 (Issue #600 PR-3, 2026-11-28)
+
+같은 대화의 후속 요청을 Claude Code 세션 이어 가기로 돌리면 얼마나 줄어드는지 사용자 키로 실측했다. **결정: 지금은 넣지 않는다.** 캐시가 살아 있는 동안(5분)의 후속 요청만 절반으로 줄고, 넘으면 비용이 같다. 조건을 건 구현은 #715(대회 뒤). 마이그레이션·API 변경 없음.
+
+- 실행마다 사용량을 INFO 로그 한 줄로 남긴다(`Claude Code 사용량 | workspace=… input=… cacheWrite=… cacheRead=… output=… costUsd=… turns=…`). Claude 는 `result` 줄의 `usage`·`total_cost_usd`·`num_turns`, Codex 는 `turn.completed` 의 `usage`(비용·차례 없음). 숫자만 — 글·키는 싣지 않는다(`RunUsage`)
+- 측정 하네스 `ClaudeSessionResumeMeasurementTest`(`-Ddocker.it=true` + `QEPLOY_MEASURE_RESUME=true`, 실제 모델·사용자 키). 키는 `QEPLOY_IT_ANTHROPIC_API_KEY` 또는 로컬 DB 에 등록된 키를 앱과 같은 복호화로 메모리에서만. 지시는 운영 틀(`CodingAgentWorkspaceBridge.prompt`, 패키지 공개로 바꿈), argv 는 운영 기본값에서 세션 관련만 바꾼다
+- 실측(2.1.316, claude-opus-5-5): 빈 프로젝트에 할 일 앱(7차례, $0.1317, 41초) → 같은 작업 공간·세션을 셋으로 복사해 같은 후속 요청
+
+| 후속 요청 | 입력 | 캐시 쓰기 | 캐시 읽기 | 출력 | 차례 | 비용 | 시간 |
+|---|---|---|---|---|---|---|---|
+| 새로(지금, `--no-session-persistence`) | 12 | 4,116 | 14,470 | 1,878 | 6 | $0.0611 | 17.0초 |
+| 이어서, 바로(`--resume`) | 6 | 1,576 | 15,184 | 989 | 3 | $0.0307 | 10.1초 |
+| 이어서, 6분 뒤 | 6 | 8,768 | 8,001 | 977 | 3 | $0.0650 | 9.7초 |
+
+- 읽는 법: 새로 돌리면 에이전트가 파일을 다시 찾아 읽는다(`ls`·`cat` 두 차례). 이어 가면 바로 고친다. 6분 뒤에는 대화 부분 캐시가 식어 다시 쓰므로(8,768) 비용이 새로와 같다 — 시간·차례만 적다. 세 결과 모두 요청대로 고쳤다
+- 함정: 이어 간 실행의 `total_cost_usd`·`modelUsage` 는 **세션 누계**다(출력 6,047 = 첫 실행 5,058 + 이번 989). 실행 하나의 값은 `usage`, 비용은 차이로 셈했다. 운영은 이어 가지 않으므로 지금 로그의 비용은 실행 하나의 값이다
+- 보관할 것: 세션 상태 160KB(세션 JSONL 76KB, 에이전트가 쓴 파일 내용 포함). 키·키 조각은 없었다(`sk-ant-`·`ANTHROPIC_API_KEY`·`customApiKeyResponses` 없음)
+- 관찰: `acceptEdits` 라 셸로 파일 쓰기(`cat > … <<EOF`, `python3 -`)와 `node --check` 가 막혀 에이전트가 한두 차례를 버리고, 맺음말에 "확인용 실행을 허용받을 수 없었다" 고 쓴다. 이어 가기와 무관 — §4.87(#717)에서 고쳤다
+
+## 4.85 코딩 에이전트 진행 실시간 표시 — Codex (Issue #600 PR-2, 2026-11-28)
+
+§4.83 을 Codex 로 넓혔다. Codex 로 돌려도 타임라인에 한 일이 실행 중에 쌓인다. 마이그레이션·새 엔드포인트·FE 변경 없음(새 type `CODING_DELETE` 하나 — 타임라인은 `CODING_` 로 묶는다).
+
+- Codex argv 에 `--json`(프로퍼티 기본값·dev·prod yml). `CodexStreamReader`: `command_execution` → 명령(`item.started` 에서, 감싼 `/bin/sh -lc '…'` 를 벗겨), `file_change` → 파일마다 고치기(`add`·`update`)·지우기(`delete` → 새 `Kind.DELETE`), `agent_message` → 말(다음 item 이 오면 중간 말, `turn.completed` 면 맺음말이라 버리고 답으로). 추론 요약·경고·명령 출력·파일 내용은 싣지 않는다. 답은 마지막 말 — 예전 텍스트 출력과 같은 글
+- `--json` 에서는 실패 이유가 stdout(`turn.failed`·`error` 줄)으로 가고 stderr 에는 "Reading additional input from stdin..." 만 남는다. 그대로 두면 실패 안내에 그 줄이 나가므로, `StreamReader.failure()` 가 스트림의 실패 이유를 넘기고 어댑터가 실패한 실행의 `errorOutput` 으로 쓴다(Claude 는 그대로)
+- 두 읽기의 공통(키 가리기·`SecretRedactor`·160자 자르기·경로)은 `ActivityEmitter` 로 모았다
+- 실측: 키가 없어 고정 판(0.153.2)을 이미지 그대로 가짜 Responses API 에 붙여 찍었다(운영 모델 이름 gpt-5.6-luna). 그 모델에서 Codex 는 도구를 JavaScript 한 칸(`exec`)으로 묶어 부르는데, 안의 `exec_command`·`apply_patch` 가 item 으로 하나씩 나온다. 찍은 출력 네 벌(도구·지우기·키 거절·따옴표)을 테스트 자료로 두었다. 게이트 통합 테스트 `CodexStreamIntegrationTest`(`-Ddocker.it=true`, 키 불필요)가 진짜 러너·CLI 로 한 일·답·실패 이유를 확인한다 — CLI 판을 올릴 때 키 없이 돌린다
+- 실제 OpenAI 키로 앱 전체(BE·FE)를 돌린 실측은 하지 않았다. 이벤트 → SSE → 타임라인 길은 §4.83 과 같다
+
+## 4.84 CODE 결과 요약의 말 — 계획의 userSummary 로 정한다 (Issue #712, 2026-11-26)
+
+한국어 요청인데 결과 요약이 영어로 나왔다(§4.83 실측 첫 번째). #469 로 코딩 에이전트 프롬프트에 "요청과 같은 말로" 를 넣었지만, 에이전트가 보는 요청은 계획 모델이 다시 쓴 지시라 그 지시가 영어면 영어로 답한다. 같은 실측에서 승인 카드 문장(`userSummary`)은 한국어였다.
+
+- `ReplyLanguage`: `userSummary` 의 글자(한글 → Korean, 가나 → Japanese, 한자만 → Chinese)로 말을 정해 CODE 지시 끝에 "Reply language: … Write your closing summary for them in Korean …" 을 붙인다. 정할 수 없으면(영어·빈 값) 지시를 바꾸지 않는다. 툴 루프·코딩 에이전트 모두
+- 코딩 에이전트 프롬프트: "요청이 정한 말, 없으면 요청의 말(모르면 한국어)"
+- 마이그레이션·API 변경 없음. 실제 에이전트 재실측은 하지 않았다 — 계획 모델이 영어로 옮기는 일이 비결정적이라(두 번째 실행은 한국어) 한 번 돌려서는 이 경로를 확인할 수 없다. 단위 테스트로 지시에 붙는 것을 확인
+
+## 4.83 코딩 에이전트 진행 실시간 표시 — Claude Code (Issue #600 PR-1, 2026-11-26)
+
+에이전트가 도는 동안 CODE 단계가 "코드를 만들고 있습니다" 한 줄 뒤로 끝날 때까지 조용하던 것을 고쳤다. 프리뷰에서 짚고 "더 크게" 를 보내면 그 사이 무엇을 읽고 고치는지가 타임라인에 보인다. 마이그레이션 없음, 새 엔드포인트 없음(기존 이벤트 목록·SSE 로 나간다), FE 변경 없음(타임라인이 글 있는 이벤트를 모두 그린다).
+
+- Claude Code argv 에 `--output-format stream-json --verbose`(프로퍼티 기본값·dev·prod yml). 러너 `run(…, stdoutLines)` 가 줄 단위로 넘기고 꼬리 256KiB 만 남긴다
+- `ClaudeStreamReader`(어댑터 쪽): 도구 호출 → `CodingAgentActivity`(READ·EDIT·COMMAND·SEARCH·MESSAGE), 마지막 `result` 글이 답. 맺음말은 진행 줄로 다시 넘기지 않는다. 대상은 키를 가리고 160자
+- `CodingAgentActivityLog` → `TaskStore.appendActivityEvent`: `CODING_*` 이벤트, 지금 단계의 단계 정보, 실행당 60줄(넘으면 `CODING_MORE`), 끝난 뒤 `PREVIEW_STARTING`. `SecretRedactor` 에 Anthropic·OpenAI 키 모양 추가
+- 실측(로컬 BE·FE + 사용자 키, 두 번): "명령 실행 · ls -la /workspace/app" → "파일 고치기 · index.html" → "파일 고치기 · styles.css" 가 2~5초 간격으로 실행 중에 쌓이고, 끝나면 "바뀐 코드로 프리뷰를 띄우고 있습니다". 첫 실행에서 맺음말이 잘린 채 요약 위에 한 번 더 나오는 것을 보고 맺음말은 버리게 고쳤다
+- 남은 것: Codex `exec --json`(PR-2, §4.85), 세션 이어 가기 실측(PR-3), FE 묶어 보기(Dvely_FE #189 → FE #220 병합)
+- 관찰: 첫 실행에서 계획 모델이 한국어 요청의 지시를 영어로 써서 요약이 영어로 나왔다(두 번째는 한국어). 이번 변경과 무관 — §4.84(#712)에서 고쳤다
+
+## 4.82 프리뷰 짚기 — 소스 후보 (Issue #575 BE PR-2, 2026-11-26)
+
+설계 §16.7 "소스 후보". 기기 공유 짚기의 정답 파일까지 −61%(11/24 실측)의 바탕이던 소스 후보를 프리뷰 짚기에도 준다. 마이그레이션 없음.
+
+- `PreviewPinSourceFinder`: CODE 단계가 컨테이너를 잡은 뒤 `/workspace/app` 에서 곳마다 id · 고른 칸(문장 칸이면 그 문장) · 컴포넌트 · 긴 클래스 둘 · 글을 찾아 `sourceHints`(곳마다 3개)를 만들고, `PreviewPinService.promptForTask(taskId, hints)` 가 "프리뷰에서 짚은 곳" 블록에 `- 소스 후보:` 로 넣는다. 까닭 `CLASS` 는 프롬프트에 "클래스 이름"
+- 찾는 말은 exec 환경변수로만(셸 주입·로그 노출 없음), 5초, `node_modules`·`dist` 등 제외, 스타일 파일 포함. BusyBox grep 이라 `find -print0 | xargs -0 grep -HnF`
+- 테스트: 단위 4(명령에 값 없음·환경변수 순서, 순위·작업 공간 밖 경로 버림·같은 줄 합침, 문장 칸, 실패하면 후보 없이), Docker 통합 1(실제 node:20-alpine 에서 `index.html:4`·`styles.css:2`, `node_modules` 제외, `$(…)`·백틱·따옴표가 실행되지 않음 — `-Ddocker.it=true`), CODE 지시 테스트
 
 ## Phase 1. 안전한 핵심 흐름 (완료)
 

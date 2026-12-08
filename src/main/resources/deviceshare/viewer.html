@@ -1,0 +1,1407 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<title>Qeploy 화면 공유</title>
+<style>
+:root{--bg:#f4f4f5;--bar:#fff;--fg:#18181b;--mut:#52525b;--line:#d4d4d8;--stage:#e4e4e7;--ov:rgba(244,244,245,.88);--btn:#fff;--btn-h:#ececef;--pri:#1d4ed8;--pri-h:#1e40af;--focus:#2563eb;--on:#16a34a;--wait:#ca8a04;--off:#dc2626;--end:#71717a;--pin:#a21caf;--pin-fg:#fff;--pin-bg:rgba(162,28,175,.16);--shadow:0 6px 24px rgba(0,0,0,.18)}
+@media (prefers-color-scheme:dark){:root{--bg:#09090b;--bar:#18181b;--fg:#f4f4f5;--mut:#a1a1aa;--line:#3f3f46;--stage:#000;--ov:rgba(9,9,11,.85);--btn:#27272a;--btn-h:#3f3f46;--pri:#2563eb;--pri-h:#1d4ed8;--focus:#93c5fd;--on:#4ade80;--wait:#facc15;--off:#f87171;--end:#a1a1aa;--pin:#f0abfc;--pin-fg:#18181b;--pin-bg:rgba(240,171,252,.2);--shadow:0 6px 24px rgba(0,0,0,.6)}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%}
+body{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden;background:var(--bg);color:var(--fg);font:14px/1.4 system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif;-webkit-text-size-adjust:100%}
+#bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:8px 12px;background:var(--bar);border-bottom:1px solid var(--line)}
+.state{display:inline-flex;align-items:center;gap:6px;font-weight:600;white-space:nowrap}
+.state i{width:8px;height:8px;border-radius:50%;background:var(--c)}
+.state.on{--c:var(--on)}.state.wait{--c:var(--wait)}.state.off{--c:var(--off)}.state.end{--c:var(--end)}
+.url{flex:1 1 12rem;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mut);font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.meta{display:inline-flex;flex-wrap:wrap;gap:4px 12px;color:var(--mut)}
+.meta span{white-space:nowrap}
+.acts{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;margin-left:auto}
+button{font:inherit;color:var(--fg);background:var(--btn);border:1px solid var(--line);border-radius:6px;min-height:32px;padding:4px 12px;cursor:pointer;touch-action:manipulation}
+button:hover:not(:disabled){background:var(--btn-h)}
+button:disabled{opacity:.55;cursor:default}
+button.pri{background:var(--pri);border-color:var(--pri);color:#fff;font-weight:600}
+button.pri:hover:not(:disabled){background:var(--pri-h)}
+button.icon{min-width:36px;padding:4px 8px;font-size:16px}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+#ttl{color:var(--mut);font-variant-numeric:tabular-nums;white-space:nowrap}
+#stage{position:relative;flex:1;min-height:0;background:var(--stage);overflow:hidden}
+#screen{position:absolute;inset:0;width:100%;height:100%;display:block;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+#stage.ctl #screen{touch-action:pinch-zoom}
+#stage.typing::after{content:"";position:absolute;inset:0;border:2px solid var(--focus);pointer-events:none}
+.ov{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;background:var(--ov);text-align:center;pointer-events:none}
+.ov .t{margin:0;font-size:17px;font-weight:600}
+.ov .s{margin:6px 0 0;color:var(--mut)}
+#namebox{position:fixed;z-index:10;pointer-events:auto}
+#nameform{width:100%;max-width:22rem;background:var(--bar);border:1px solid var(--line);border-radius:8px;padding:20px;text-align:left}
+#nameform h1{margin:0 0 6px;font-size:18px}
+#nameform p{margin:0 0 14px;color:var(--mut)}
+#nameform label{display:block;font-weight:600;margin-bottom:4px}
+#name{display:block;width:100%;font:inherit;font-size:16px;padding:8px 10px;margin-bottom:12px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
+#nameform button{width:100%;min-height:40px}
+#typing{position:absolute;left:8px;top:8px;padding:4px 8px;border:1px solid var(--focus);border-radius:6px;background:var(--bar);font-size:12px;pointer-events:none}
+#kbd{position:fixed;left:0;top:0;width:1px;height:1px;padding:0;border:0;opacity:0;resize:none;font-size:16px;caret-color:transparent;pointer-events:none}
+#toast{position:fixed;left:50%;bottom:16px;z-index:20;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);padding:8px 14px;border-radius:6px;background:var(--fg);color:var(--bg);text-align:center;opacity:0;transition:opacity .2s;pointer-events:none}
+#toast.show{opacity:1}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+/* 짚기 피드백(설계 §14) */
+button[aria-pressed="true"]{background:var(--pin);border-color:var(--pin);color:var(--pin-fg);font-weight:600}
+button[aria-pressed="true"]:hover:not(:disabled){background:var(--pin)}
+#b-mine.alert{border-color:var(--pin)}
+#mine-n:not(:empty){display:inline-block;min-width:18px;margin-left:4px;padding:0 5px;border-radius:9px;background:var(--pin);color:var(--pin-fg);font-size:12px;font-weight:700;line-height:18px;text-align:center}
+#stage.pin #screen{cursor:crosshair;touch-action:pinch-zoom}
+#pin-rect{position:absolute;border:2px dashed var(--pin);border-radius:2px;background:var(--pin-bg);pointer-events:none}
+#pinhint{position:absolute;left:8px;top:8px;max-width:calc(100% - 16px);padding:4px 8px;border:1px solid var(--pin);border-radius:6px;background:var(--bar);font-size:12px;pointer-events:none}
+#pin-box{position:absolute;border:2px solid var(--pin);border-radius:3px;background:var(--pin-bg);box-shadow:0 0 0 1px rgba(255,255,255,.8);pointer-events:none}
+#pin-dot{position:absolute;width:18px;height:18px;margin:-9px 0 0 -9px;border:2px solid var(--pin);border-radius:50%;background:var(--pin-bg);box-shadow:0 0 0 1px rgba(255,255,255,.8);pointer-events:none}
+#pin-dot.wait{animation:pinwait 1s ease-in-out infinite}
+#pinhint button{pointer-events:auto;margin-left:6px;padding:1px 8px;font-size:12px}
+#pin-orig{position:absolute;border:1px solid var(--pin);border-radius:3px;opacity:.6;pointer-events:none}
+#pin-prev{position:absolute;border:2px dashed var(--pin);border-radius:3px;pointer-events:none}
+#pin-marks{position:absolute;inset:0;pointer-events:none}
+#pin-peerbox{position:absolute;inset:0;pointer-events:none}
+.pin-peer{position:absolute;border:2px dashed var(--pin);border-radius:3px;opacity:.75;pointer-events:none}
+.pin-other{position:absolute;border:2px solid var(--pin);border-radius:3px;opacity:.5;pointer-events:none}
+.pin-badge{position:absolute;transform:translate(-50%,-50%);min-width:22px;height:22px;padding:0 4px;border-radius:11px;background:var(--pin);color:var(--pin-fg);font-size:14px;font-weight:700;line-height:22px;text-align:center;box-shadow:0 0 0 2px rgba(255,255,255,.85);pointer-events:none}
+.pin-badge.on{box-shadow:0 0 0 2px rgba(255,255,255,.85),0 0 0 4px var(--focus)}
+#sh-marks{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+#sh-marks li{display:flex;align-items:center;gap:6px;min-width:0}
+#sh-marks .mk-n{flex:none;padding:2px 6px;font-weight:700}
+#sh-marks .mk-l{flex:1;min-width:0;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#sh-marks li.on .mk-l{border-color:var(--pin);font-weight:600}
+#sh-cf{display:flex;flex-direction:column;gap:6px;padding:8px;border:1px solid var(--wait);border-radius:6px}
+#sh-add{align-self:flex-start}
+#pin-scope{position:absolute;z-index:3;display:flex;gap:4px;max-width:calc(100% - 16px);overflow-x:auto;padding:4px;border:1px solid var(--line);border-radius:8px;background:var(--bar);box-shadow:0 2px 10px rgba(0,0,0,.18)}
+#pin-scope button{flex:none;white-space:nowrap;padding:2px 8px;font-size:12px}
+#pin-scope button[aria-checked="true"]{background:var(--pin);border-color:var(--pin);color:#fff}
+#pin-scope .pin-peers{margin-left:4px;border-style:dashed}
+#pin-scope .pin-peers[aria-pressed="true"]{background:var(--pin);border-color:var(--pin);border-style:solid;color:#fff}
+#sheet #pin-scope{position:static;max-width:none;padding:0 0 2px;border:0;background:none;box-shadow:none}
+#sh-w{align-self:flex-start;font-size:12px;padding:2px 8px}
+@keyframes pinwait{50%{transform:scale(1.6);opacity:.55}}
+.card{position:absolute;z-index:5;background:var(--bar);border:1px solid var(--line);border-radius:8px;box-shadow:var(--shadow)}
+#sheet{left:12px;right:12px;bottom:12px;max-width:24rem;margin-left:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
+#sheet.top{bottom:auto;top:12px}
+#sheet.left{margin-left:0;margin-right:auto}
+#sheet p{margin:0}
+#sh-t{font-weight:600;overflow-wrap:anywhere}
+#sh-s,#sh-h,.fb-d{color:var(--mut);font-size:13px}
+#sheet textarea,.fb textarea{display:block;width:100%;min-height:4.5em;max-height:40vh;resize:vertical;font:inherit;font-size:16px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
+.row{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px}
+#sh-n{margin-right:auto;color:var(--mut);font-size:12px;font-variant-numeric:tabular-nums}
+#mine{top:8px;right:8px;z-index:6;width:calc(100% - 16px);max-width:24rem;max-height:calc(100% - 16px);overflow:auto;padding:12px}
+#mine .head{display:flex;align-items:center;gap:8px;margin-bottom:4px}
+#mine h2{margin:0;font-size:15px}
+#mine .head p{margin:0 auto 0 0;color:var(--mut);font-size:12px}
+#mine ul{list-style:none;margin:0;padding:0}
+.fb{display:flex;flex-direction:column;gap:6px;padding:10px 0;border-top:1px solid var(--line)}
+.fb p{margin:0}
+.fb-h{display:flex;align-items:baseline;gap:8px;min-width:0}
+.fb-l{font-weight:600;min-width:0;overflow-wrap:anywhere}
+.fb-c{white-space:pre-wrap;overflow-wrap:anywhere}
+.fb-n{padding:6px 8px;border-left:3px solid var(--pin);background:var(--pin-bg);border-radius:0 4px 4px 0;overflow-wrap:anywhere}
+.chip{flex:none;padding:0 6px;border:1px solid var(--c);border-radius:9px;color:var(--c);font-size:12px;font-weight:600;line-height:18px}
+.s-NEW{--c:var(--wait)}.s-ACCEPTED{--c:var(--pri)}.s-DISMISSED{--c:var(--end)}.s-FIXED{--c:var(--pin)}.s-CONFIRMED{--c:var(--on)}
+@media (pointer:coarse){button{min-height:40px}button.icon{min-width:44px}#pinhint .kb{display:none}}
+@media (prefers-reduced-motion:reduce){#toast{transition:none}#pin-dot.wait{animation:none}}
+</style>
+</head>
+<body>
+<header id="bar">
+  <span id="state" class="state wait" aria-live="polite"><i aria-hidden="true"></i><span id="state-t">연결 중</span></span>
+  <span class="url"><span class="sr">현재 주소: </span><span id="url">—</span></span>
+  <span class="meta" id="meta"><span id="viewers">보는 사람 0명</span><span id="ctl">조작 중: 없음</span><span id="ttl" hidden></span></span>
+  <span class="acts">
+    <button type="button" id="b-back" class="icon" aria-label="뒤로" title="뒤로" hidden>←</button>
+    <button type="button" id="b-fwd" class="icon" aria-label="앞으로" title="앞으로" hidden>→</button>
+    <button type="button" id="b-reload" class="icon" aria-label="새로고침" title="새로고침" hidden>↻</button>
+    <button type="button" id="b-kbd" hidden>키보드</button>
+    <button type="button" id="b-pin" aria-pressed="false" title="화면의 한 곳을 짚어 고칠 점을 남깁니다" hidden>짚기</button>
+    <button type="button" id="b-mine" aria-expanded="false" aria-controls="mine" hidden>내 피드백<span id="mine-n"></span></button>
+    <button type="button" id="b-rel" hidden>조작 그만</button>
+    <button type="button" id="b-req" class="pri" hidden>조작 요청</button>
+  </span>
+</header>
+<main id="stage">
+  <canvas id="screen" role="img" aria-label="공유된 앱 화면"></canvas>
+  <div id="ov" class="ov" role="status" hidden><div><p id="ov-t" class="t"></p><p id="ov-s" class="s"></p></div></div>
+  <div id="typing" hidden>키보드 입력을 기기로 보냅니다 · Esc 두 번: 나가기</div>
+  <div id="pinhint" hidden><span id="pinhint-t">짚기 — 고칠 곳을 누르세요. 기기는 조작되지 않습니다</span><span class="kb"> · Shift+누르기: 더 짚기 · Esc: 끝내기</span><button type="button" id="b-whole" hidden>화면 전체</button></div>
+  <div id="pin-rect" hidden></div>
+  <div id="pin-orig" hidden></div>
+  <div id="pin-box" hidden></div>
+  <div id="pin-prev" hidden></div>
+  <div id="pin-dot" hidden></div>
+  <div id="pin-marks"></div>
+  <div id="pin-peerbox"></div>
+  <div id="pin-scope" role="radiogroup" aria-label="범위 — 넓히기·좁히기는 Alt+위·아래" hidden></div>
+  <section id="sheet" class="card" aria-label="짚은 곳에 글 남기기" hidden>
+    <ul id="sh-marks" aria-label="짚은 곳" hidden></ul>
+    <p id="sh-t" aria-live="polite"></p>
+    <p id="sh-s"></p>
+    <div id="sh-cf" role="alert" hidden><p id="cf-t"></p><div class="row"><button type="button" id="cf-keep"></button><button type="button" id="cf-new" class="pri"></button></div></div>
+    <button type="button" id="sh-add" aria-pressed="false" hidden>+ 더 짚기</button>
+    <button type="button" id="sh-w" hidden>화면 전체로 바꾸기</button>
+    <label for="sh-c" class="sr">글</label>
+    <textarea id="sh-c" maxlength="1000" rows="3" enterkeyhint="enter" placeholder="무엇을 어떻게 바꾸면 좋을지 적어 주세요. 다른 곳을 짚으면 대상만 바뀌고 글은 남습니다."></textarea>
+    <div class="row"><span id="sh-n">0/1000</span><button type="button" id="sh-x">취소</button><button type="button" id="sh-ok" class="pri" disabled>보내기</button></div>
+    <p id="sh-h"></p>
+  </section>
+  <section id="mine" class="card" aria-labelledby="mine-h" hidden>
+    <div class="head"><h2 id="mine-h">내 피드백</h2><p>이 브라우저에서 남긴 것</p><button type="button" id="mine-x" class="icon" aria-label="닫기">×</button></div>
+    <ul id="mine-l"></ul>
+  </section>
+</main>
+<div id="namebox" class="ov" role="dialog" aria-modal="true" aria-labelledby="name-h" hidden>
+  <form id="nameform">
+    <h1 id="name-h">화면 공유 보기</h1>
+    <p>함께 보는 사람에게 보일 이름을 정하세요. 비워 두면 번호로 표시됩니다.</p>
+    <label for="name">이름</label>
+    <input id="name" maxlength="20" autocomplete="nickname" enterkeyhint="go">
+    <button type="submit" class="pri">보기 시작</button>
+  </form>
+</div>
+<textarea id="kbd" tabindex="-1" aria-label="기기로 보낼 키보드 입력" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+<div id="toast" role="status" aria-live="polite"></div>
+<script>
+'use strict';
+(() => {
+const $ = (id) => document.getElementById(id);
+const canvas = $('screen'), ctx = canvas.getContext('2d'), stage = $('stage'), kbd = $('kbd');
+const BACKOFF = [1, 2, 4, 8, 15];
+const NAME_KEY = 'qeploy-share-name', SECRET_KEY = 'qeploy-share-c';
+const BTN = ['left', 'middle', 'right', 'back', 'forward'];
+
+// 저장소는 사생활 모드·차단 설정에서 던질 수 있다. 없어도 페이지는 돈다.
+function store(kind, key, val) {
+  try {
+    const s = window[kind];
+    if (val === undefined) return s.getItem(key);
+    if (val === null) s.removeItem(key); else s.setItem(key, val);
+  } catch (_) { /* 무시 */ }
+  return null;
+}
+
+const S = {
+  ws: null, joined: false, everJoined: false, ended: '', name: '', secret: null,
+  myId: null, myName: '', hasControl: false, pending: false, online: null,
+  viewers: 0, controller: null, url: '', title: '', cfgW: 0, cfgH: 0,
+  kind: 'WEB', format: 'jpeg', codec: '', noVideo: false, owner: false, toldOther: false,
+  retry: 0, timer: 0, ttlEnd: 0, lastError: '', warned: false, pinOk: false, pinCaps: []
+};
+// 짚기(설계 §14·§15). marks 는 짚은 곳 ①~⑤이고, 하나라도 있으면 글 쓰는 창이 열려 있다. 곳마다 ref·point·result 와
+// sent·acked(이 소켓에서 그 곳으로 보낸 짚기와 바로 온 답의 수), scope(범위 사다리에서 고른 칸), preview(마우스·포커스가 올라간
+// 칸)를 가진다. 칸을 바꿔도 기기에 다시 묻지 않는다. adding 이면 다음 탭·끌기가 새 곳이고, conflict 는 화면이 바뀐 곳의 ref 다.
+const P = {
+  mode: false, lastSent: 0, keptAt: 0, queue: [], qTimer: 0, submitting: false, adding: false, conflict: null, skipClick: false
+};
+let marks = [], act = -1, refSeq = 0;
+const A = () => marks[act] || null; // 지금 다루는 짚은 곳
+let pinDrag = null; // 끌고 있는 영역(§15.4). 짚기 상태와 따로 둔다 — 끄는 동안에도 이전 짚기는 그대로다
+
+// 내 제어 링크(#c=…): 비밀은 메모리(+이 탭의 sessionStorage, 새로고침 대비)에만 두고 주소창에서 바로 지운다.
+const hash = new URLSearchParams(location.hash.slice(1));
+if (hash.get('c')) {
+  S.secret = hash.get('c');
+  store('sessionStorage', SECRET_KEY, S.secret);
+  try { history.replaceState(history.state, '', location.pathname + location.search); } catch (_) { /* 무시 */ }
+} else {
+  S.secret = store('sessionStorage', SECRET_KEY);
+}
+
+let view = { x: 0, y: 0, w: 0, h: 0 }, bmp = null, busy = false, nextBuf = null;
+let press = null, pendingMove = null, wheel = null, raf = 0, lastFlush = 0;
+let lastDown = { t: 0, x: 0, y: 0, b: '', n: 0 }, composing = false, lastEsc = 0, toastTimer = 0;
+const keysDown = new Map();
+
+const text = (id, v) => { const el = $(id); if (el.textContent !== v) el.textContent = v; };
+function notify(msg) {
+  const t = $('toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.classList.remove('show'); toastTimer = setTimeout(() => { t.textContent = ''; }, 300); }, 4000);
+}
+
+/* ---------- 소켓 ---------- */
+function send(msg) {
+  if (S.ws && S.ws.readyState === 1) { S.ws.send(JSON.stringify(msg)); return true; }
+  return false;
+}
+// Android·iOS: 손가락을 해석하지 않고 그대로 보낸다(기기가 스크롤·길게 누르기를 안다).
+const isDevice = () => S.kind === 'ANDROID' || S.kind === 'IOS';
+// 짚기 모드에서는 조작권이 있어도 아무것도 기기로 보내지 않는다(설계 §14.1).
+const canInput = () => S.joined && S.hasControl && !S.ended && S.online !== false && !P.mode;
+const sendInput = (input) => canInput() && send({ type: 'input', input });
+
+function connect() {
+  clearTimeout(S.timer); S.timer = 0;
+  if (S.ended) return;
+  let ws;
+  try {
+    ws = new WebSocket((location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host + '/__qeploy/ws');
+  } catch (_) { retry(); return; }
+  ws.binaryType = 'arraybuffer';
+  S.ws = ws;
+  let opened = false;
+  ws.onopen = () => {
+    if (ws !== S.ws) return;
+    opened = true;
+    const m = { type: 'join', name: S.name };
+    if (S.secret) m.controlSecret = S.secret;
+    ws.send(JSON.stringify(m));
+  };
+  ws.onmessage = (ev) => {
+    if (ws !== S.ws) return;
+    if (typeof ev.data === 'string') onText(ev.data);
+    else if (S.format === 'h264') video.chunk(ev.data);
+    else onFrame(ev.data);
+  };
+  ws.onclose = () => {
+    if (ws !== S.ws) return;
+    S.ws = null; S.joined = false; S.pending = false; S.online = null;
+    video.close();
+    pinSocketLost();
+    setControl(false);
+    if (S.ended) return;
+    if (!opened) probe();
+    retry();
+  };
+  render();
+}
+function retry() {
+  if (S.ended || S.timer) return;
+  S.timer = setTimeout(connect, BACKOFF[Math.min(S.retry++, BACKOFF.length - 1)] * 1000);
+  render();
+}
+// 핸드셰이크가 실패하면 링크가 회수·만료(410)됐는지 같은 오리진 페이지로 확인한다.
+function probe() {
+  fetch('/__qeploy/view', { cache: 'no-store' })
+    .then((r) => { if (r.status === 410 || r.status === 404) end('gone'); }, () => {});
+}
+function end(reason) {
+  if (S.ended) return;
+  S.ended = reason;
+  clearTimeout(S.timer); S.timer = 0;
+  const ws = S.ws; S.ws = null; S.joined = false; S.pending = false;
+  if (ws) try { ws.close(1000); } catch (_) { /* 무시 */ }
+  store('sessionStorage', SECRET_KEY, null);
+  $('namebox').hidden = true;
+  setPinMode(false);
+  $('mine').hidden = true;
+  setControl(false);
+}
+
+function onText(data) {
+  let m;
+  try { m = JSON.parse(data); } catch (_) { return; }
+  if (!m || typeof m !== 'object') return;
+  switch (m.type) {
+    case 'welcome':
+      S.joined = S.everJoined = true; S.retry = 0; S.lastError = '';
+      S.myId = m.viewerId; S.myName = m.name || ''; S.owner = !!m.owner; S.toldOther = false;
+      if (S.secret && !S.owner && !S.warned) { S.warned = true; notify('제어 링크로 조작권을 받지 못했습니다. 보기만 할 수 있습니다.'); }
+      watchMine(); renderMine(); // 새 소켓은 새 사람이다. 내가 남긴 피드백의 지금 상태를 다시 받는다
+      setControl(!!m.hasControl);
+      return;
+    case 'config':
+      S.cfgW = +m.width || 0; S.cfgH = +m.height || 0;
+      S.url = String(m.url || ''); S.title = String(m.title || '');
+      S.kind = m.kind === 'ANDROID' || m.kind === 'IOS' ? m.kind : 'WEB';
+      S.format = m.format === 'h264' ? 'h264' : 'jpeg';
+      S.codec = S.format === 'h264' ? String(m.codec || '') : '';
+      if (S.format === 'h264') video.configure(); else video.close();
+      S.online = true; // config 는 기기가 붙어 있을 때만 온다
+      S.pinOk = m.pin === true; // 짚기를 아는 기기(HELLO features 에 "pin")일 때만
+      S.pinCaps = Array.isArray(m.pinCaps) ? m.pinCaps.filter((c) => typeof c === 'string') : S.pinOk ? ['pin'] : [];
+      if (!S.pinOk) setPinMode(false);
+      else if (P.mode) marks.filter((mk) => mk.stale && mk.point).forEach(reprobe); // 다시 연결됐다. 서버는 끊긴 사람의 결과를 버렸다
+      draw();
+      break;
+    case 'presence': {
+      S.viewers = m.viewers | 0;
+      S.controller = m.controller && typeof m.controller === 'object' ? m.controller : null;
+      const mine = !!(S.joined && S.controller && S.controller.viewerId === S.myId);
+      // 주인이 승인한 사람이 조작 중이면 주인은 보기로 들어온다. 누르면 바로 되찾는다(설계 §5).
+      if (S.owner && S.joined && S.controller && !mine && !S.toldOther) {
+        S.toldOther = true;
+        notify("'" + String(S.controller.name || '다른 사람') + "' 님이 조작 중입니다. '조작 되찾기'를 누르면 바로 가져옵니다.");
+      }
+      if (S.joined && mine !== S.hasControl) { setControl(mine); return; }
+      break;
+    }
+    case 'control': onControl(m); return;
+    case 'pin': onPin(m); return;
+    case 'pin-missing': onPinMissing(m); return;
+    case 'feedback': onFeedback(m); return;
+    case 'device': S.online = m.state === 'online'; if (!S.online) video.reset(); break;
+    case 'ended': end(m.reason === 'expired' ? 'expired' : 'revoked'); return;
+    case 'error':
+      if (!S.joined) S.lastError = String(m.message || '');
+      notify(m.message ? String(m.message) : '문제가 생겼습니다.');
+      // 서버 오류는 무엇에 대한 것인지 적혀 오지 않는다. 기다리던 보내기·확인을 풀어 다시 누를 수 있게 한다
+      if (P.submitting) { P.submitting = false; renderPin(); }
+      if (mineBusy) { mineBusy = 0; renderMine(); }
+      break;
+    default: return;
+  }
+  render();
+}
+function onControl(m) {
+  switch (m.state) {
+    case 'granted':
+      S.ttlEnd = m.ttlSeconds > 0 ? Date.now() + m.ttlSeconds * 1000 : 0;
+      if (!S.hasControl) notify('조작권을 받았습니다. 화면을 눌러 조작하세요.');
+      setControl(true);
+      return;
+    case 'pending': S.pending = true; notify('조작을 요청했습니다. 주인이 승인하면 조작할 수 있습니다.'); break;
+    case 'denied': S.pending = false; notify('조작 요청이 거절됐습니다.'); break;
+    case 'revoked':
+    case 'released':
+      S.pending = false;
+      if (S.hasControl) notify(m.state === 'revoked' ? '조작권이 회수됐습니다.' : '조작권이 풀렸습니다.');
+      setControl(false);
+      return;
+    default: return;
+  }
+  render();
+}
+function setControl(v) {
+  S.hasControl = v;
+  if (v) S.pending = false;
+  else {
+    S.ttlEnd = 0; pendingMove = null; wheel = null; keysDown.clear();
+    if (press) clearTimeout(press.timer);
+    press = null;
+    if (document.activeElement === kbd) kbd.blur();
+  }
+  render();
+}
+
+/* ---------- 화면 ---------- */
+function render() {
+  let st = '연결됨', cls = 'on';
+  if (S.ended) { st = '공유 종료'; cls = 'end'; }
+  else if (!S.joined) { st = '연결 중'; cls = 'wait'; }
+  else if (S.online === false) { st = '기기 연결 끊김'; cls = 'off'; }
+  $('state').className = 'state ' + cls;
+  text('state-t', st);
+  text('url', S.url || '—');
+  $('url').parentNode.title = S.title ? S.title + ' — ' + S.url : S.url;
+  $('meta').hidden = !!S.ended; // 끝난 뒤의 인원·조작자는 낡은 값이다
+  text('viewers', '보는 사람 ' + S.viewers + '명');
+  const c = S.controller;
+  text('ctl', '조작 중: ' + (!c ? '없음' : c.viewerId === S.myId ? '나 (' + (c.name || S.myName) + ')' : String(c.name || '이름 없음')));
+  const live = S.joined && !S.ended, ctl = live && S.hasControl;
+  // 짚기 모드에서는 기기로 아무것도 보내지 않으므로 조작 버튼도 쉰다
+  for (const id of ['b-back', 'b-fwd', 'b-reload', 'b-kbd']) { $(id).hidden = !ctl; $(id).disabled = S.online === false || P.mode; }
+  // Android 는 뒤로(시스템 뒤로 키)만 있다. 앞으로·새로고침은 웹 화면에만 있다.
+  if (isDevice()) { $('b-fwd').hidden = true; $('b-reload').hidden = true; }
+  if (S.kind === 'IOS') $('b-back').hidden = true; // iOS 는 시스템 뒤로 키가 없다. 앱 안의 뒤로 버튼을 쓴다
+  $('b-rel').hidden = !ctl;
+  const req = $('b-req');
+  req.hidden = !live || S.hasControl;
+  req.disabled = S.pending;
+  text('b-req', S.pending ? '대기 중' : S.owner ? '조작 되찾기' : '조작 요청');
+  $('ttl').hidden = !ctl || !S.ttlEnd;
+  tick();
+  stage.classList.toggle('ctl', ctl);
+  const pin = $('b-pin');
+  pin.hidden = !live || !S.pinOk;
+  pin.disabled = S.online === false && !P.mode; // 켜져 있으면 기기가 끊겨도 끌 수 있어야 한다
+  pin.setAttribute('aria-pressed', P.mode ? 'true' : 'false');
+  const fixed = mine.filter((f) => f.state === 'FIXED').length, mb = $('b-mine');
+  mb.hidden = !mine.length || !!S.ended;
+  if (mb.hidden) $('mine').hidden = true;
+  mb.classList.toggle('alert', fixed > 0);
+  text('mine-n', fixed ? String(fixed) : '');
+  mb.setAttribute('aria-label', fixed ? '내 피드백, 확인할 것 ' + fixed + '개' : '내 피드백');
+  mb.setAttribute('aria-expanded', $('mine').hidden ? 'false' : 'true');
+  renderPin();
+
+  let t = '', s = '';
+  if (S.ended === 'expired') { t = '링크가 만료됐습니다'; s = '공유한 사람에게 새 링크를 받아 주세요.'; }
+  else if (S.ended === 'revoked') { t = '공유가 끝났습니다'; s = '공유한 사람이 공유를 끝냈습니다.'; }
+  else if (S.ended) { t = '공유가 끝났습니다'; s = '링크가 회수됐거나 만료됐습니다.'; }
+  else if (!S.joined) { if ($('namebox').hidden) { t = S.everJoined ? '연결이 끊겨 다시 연결하는 중입니다' : '연결하는 중입니다'; s = S.lastError; } }
+  else if (S.online === false) { t = '기기가 잠시 연결되지 않았습니다'; s = '기기가 다시 연결되면 화면이 이어집니다.'; }
+  else if (S.noVideo && S.format === 'h264') { t = '이 브라우저에서는 이 화면을 볼 수 없습니다'; s = '영상을 푸는 기능(WebCodecs)이 있는 최신 Chrome·Edge·Safari·Firefox 로 열어 주세요.'; }
+  else if (!bmp) t = '화면을 기다리는 중입니다';
+  $('ov').hidden = !t;
+  text('ov-t', t); text('ov-s', s);
+  $('ov-s').hidden = !s;
+}
+function tick() {
+  if (!S.ttlEnd) return;
+  const left = Math.max(0, Math.round((S.ttlEnd - Date.now()) / 1000));
+  text('ttl', '남은 시간 ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0'));
+}
+setInterval(tick, 1000);
+
+// 가장 최근 장만 그린다. 디코딩이 밀리면 사이에 온 장은 버린다.
+function onFrame(buf) {
+  nextBuf = buf;
+  if (!busy && !document.hidden) pump();
+}
+function pump() {
+  const buf = nextBuf;
+  if (!buf) return;
+  nextBuf = null; busy = true;
+  createImageBitmap(new Blob([buf], { type: 'image/jpeg' })).then((img) => {
+    const first = !bmp;
+    if (bmp) bmp.close();
+    bmp = img; draw();
+    if (first) render();
+  }, () => {}).then(() => { busy = false; if (nextBuf && !document.hidden) pump(); });
+}
+function draw() {
+  drawFrame();
+  if (P.mode) placePin(); // 짚은 곳 표시는 그려진 화면 영역을 따라간다
+}
+function drawFrame() {
+  const w = stage.clientWidth, h = stage.clientHeight, dpr = window.devicePixelRatio || 1;
+  const cw = Math.round(w * dpr), ch = Math.round(h * dpr);
+  if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
+  const iw = bmp ? bmp.displayWidth || bmp.width : S.cfgW, ih = bmp ? bmp.displayHeight || bmp.height : S.cfgH;
+  if (!iw || !ih || !w || !h) { view = { x: 0, y: 0, w: 0, h: 0 }; return; }
+  const k = Math.min(w / iw, h / ih), vw = iw * k, vh = ih * k;
+  view = { x: (w - vw) / 2, y: (h - vh) / 2, w: vw, h: vh };
+  ctx.clearRect(0, 0, cw, ch);
+  if (!bmp) return;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(bmp, view.x * dpr, view.y * dpr, vw * dpr, vh * dpr);
+}
+
+/* ---------- 화면: H.264(WebCodecs) — Android ---------- */
+// 바이너리 한 개 = [flags 1바이트][Annex B]. flags bit0 = 키 프레임(SPS·PPS 포함). 앞 장에 기대므로 순서대로 모두 푼다.
+// config 를 받거나 디코딩이 깨지면 다음 키 프레임까지 기다린다(설계 §12.3).
+const video = (() => {
+  let dec = null, codec = '', waitKey = true, ts = 0;
+  const supported = () => typeof VideoDecoder === 'function' && typeof EncodedVideoChunk === 'function';
+  function close() {
+    if (dec && dec.state !== 'closed') { try { dec.close(); } catch (_) { /* 무시 */ } }
+    dec = null; waitKey = true;
+  }
+  function open() {
+    close();
+    if (!S.codec) return;
+    if (!supported()) { if (!S.noVideo) { S.noVideo = true; render(); } return; }
+    codec = S.codec;
+    const d = new VideoDecoder({
+      output: (frame) => {
+        if (d !== dec) { frame.close(); return; }
+        const first = !bmp;
+        if (bmp) bmp.close();
+        bmp = frame;
+        draw();
+        if (first) render();
+      },
+      error: () => { if (d === dec) { dec = null; waitKey = true; } }
+    });
+    try { d.configure({ codec, optimizeForLatency: true }); dec = d; } catch (_) { S.noVideo = true; render(); }
+  }
+  return {
+    configure() { if (!dec || dec.state === 'closed' || codec !== S.codec) open(); waitKey = true; },
+    close,
+    reset() { waitKey = true; },
+    chunk(buf) {
+      const u8 = new Uint8Array(buf);
+      if (u8.length < 2) return;
+      const key = (u8[0] & 1) === 1;
+      if (waitKey && !key) return;
+      if (!dec || dec.state === 'closed') { if (!key) return; open(); if (!dec) return; }
+      waitKey = false;
+      try {
+        dec.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: (ts += 33333), data: u8.subarray(1) }));
+      } catch (_) { close(); }
+    }
+  };
+})();
+
+/* ---------- 입력: 포인터·휠 ---------- */
+const r4 = (v) => Math.round(v * 10000) / 10000;
+// 그려진 화면 영역에 대한 비율(0~1). 바깥이면 null, 누르고 있는 중이면 가장자리로 붙인다.
+function ratio(e, clamp) {
+  if (!view.w) return null;
+  const r = canvas.getBoundingClientRect();
+  let x = (e.clientX - r.left - view.x) / view.w, y = (e.clientY - r.top - view.y) / view.h;
+  if (x < 0 || x > 1 || y < 0 || y > 1) {
+    if (!clamp) return null;
+    x = Math.min(1, Math.max(0, x)); y = Math.min(1, Math.max(0, y));
+  }
+  return { x: r4(x), y: r4(y) };
+}
+const pointer = (action, p, button, clickCount) => sendInput({ type: 'pointer', action, x: p.x, y: p.y, button, clickCount });
+function countClicks(x, y, type, b) {
+  const now = performance.now(), tol = type === 'mouse' ? 5 : 24, L = lastDown;
+  const n = now - L.t < 500 && b === L.b && Math.abs(x - L.x) <= tol && Math.abs(y - L.y) <= tol ? Math.min(L.n + 1, 3) : 1;
+  lastDown = { t: now, x, y, b, n };
+  return n;
+}
+function schedule() { if (!raf) raf = requestAnimationFrame(flush); }
+// 움직임·휠은 화면 갱신 한 번에 하나씩, 최소 20ms 간격(서버 한도 초당 120개 아래).
+function flush(now) {
+  raf = 0;
+  if (now - lastFlush < 20) { schedule(); return; }
+  lastFlush = now;
+  if (pendingMove) { const m = pendingMove; pendingMove = null; pointer('move', m.p, m.button, 0); }
+  if (wheel) {
+    const w = wheel; wheel = null;
+    const dx = Math.round(w.dx), dy = Math.round(w.dy);
+    if (dx || dy) sendInput({ type: 'wheel', x: w.x, y: w.y, dx, dy });
+  }
+}
+function queueWheel(p, dx, dy) {
+  if (wheel) { wheel.x = p.x; wheel.y = p.y; wheel.dx += dx; wheel.dy += dy; }
+  else wheel = { x: p.x, y: p.y, dx, dy };
+  schedule();
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  if (!canInput() || press) return;
+  const p = ratio(e, false);
+  if (!p) return;
+  e.preventDefault();
+  try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* 무시 */ }
+  pendingMove = null;
+  if (e.pointerType === 'touch' && !isDevice()) {
+    // 손가락: 톡 = 클릭, 끌기 = 스크롤(휠), 길게 누른 뒤 끌기 = 드래그. Android 는 손가락을 그대로 보낸다(기기가 스크롤·길게 누르기를 안다)
+    press = { id: e.pointerId, touch: true, mode: 'wait', p, x0: e.clientX, y0: e.clientY, lx: e.clientX, ly: e.clientY };
+    press.timer = setTimeout(() => {
+      if (press && press.mode === 'wait') { press.mode = 'drag'; pointer('down', press.p, 'left', 1); }
+    }, 450);
+    return;
+  }
+  if (e.pointerType === 'mouse') kbd.focus({ preventScroll: true });
+  const b = BTN[e.button] || 'left';
+  press = { id: e.pointerId, p, button: b, n: countClicks(e.clientX, e.clientY, e.pointerType, b) };
+  pointer('down', p, b, press.n);
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (!canInput() || (press && press.id !== e.pointerId)) return;
+  if (press && press.touch) {
+    if (press.mode === 'wait' && Math.hypot(e.clientX - press.x0, e.clientY - press.y0) > 10) {
+      clearTimeout(press.timer); press.mode = 'scroll';
+    }
+    if (press.mode === 'scroll' && view.w) {
+      const k = (S.cfgW || (bmp && bmp.width) || view.w) / view.w;
+      queueWheel(press.p, (press.lx - e.clientX) * k, (press.ly - e.clientY) * k);
+    }
+    press.lx = e.clientX; press.ly = e.clientY;
+    if (press.mode !== 'drag') return;
+  } else if (!press && (e.pointerType === 'touch' || isDevice())) return; // 기기(Android·iOS)는 누르지 않은 움직임을 쓰지 않는다
+  const p = ratio(e, !!press);
+  if (!p) return;
+  pendingMove = { p, button: press ? press.button || 'left' : 'none' };
+  schedule();
+});
+function endPress(e) {
+  if (!press || press.id !== e.pointerId) return;
+  const pr = press;
+  press = null; clearTimeout(pr.timer);
+  if (!canInput()) return;
+  pendingMove = null;
+  if (pr.touch) {
+    if (pr.mode === 'wait' && e.type === 'pointerup') {
+      const n = countClicks(pr.x0, pr.y0, 'touch', 'left');
+      pointer('down', pr.p, 'left', n); pointer('up', pr.p, 'left', n);
+    } else if (pr.mode === 'drag') pointer('up', ratio(e, true) || pr.p, 'left', 1);
+    return;
+  }
+  pointer('up', ratio(e, true) || pr.p, pr.button, pr.n);
+}
+for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(t, endPress);
+canvas.addEventListener('wheel', (e) => {
+  if (e.ctrlKey || !canInput()) return; // Ctrl+휠은 브라우저 확대로 남긴다
+  const p = ratio(e, false);
+  if (!p) return;
+  e.preventDefault();
+  const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1;
+  queueWheel(p, e.deltaX * k, e.deltaY * k);
+}, { passive: false });
+canvas.addEventListener('contextmenu', (e) => { if (S.hasControl) e.preventDefault(); });
+// 화면을 눌러도 숨은 textarea 의 포커스(키보드 입력)를 잃지 않게 한다.
+canvas.addEventListener('mousedown', (e) => { if (S.hasControl) e.preventDefault(); });
+
+/* ---------- 입력: 키보드(숨은 textarea — 모바일 키보드·IME) ---------- */
+const MODS = (e) => (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
+const key = (action, k, code, mods) => sendInput({ type: 'key', action, key: k, code, modifiers: mods });
+const tap = (k) => { key('down', k, k, 0); key('up', k, k, 0); };
+const clearKbd = () => setTimeout(() => { if (!composing) kbd.value = ''; }, 0);
+function releaseKeys() {
+  for (const [id, k] of keysDown) { key('up', k.key, k.code, 0); keysDown.delete(id); }
+}
+
+kbd.addEventListener('compositionstart', () => { composing = true; });
+kbd.addEventListener('compositionend', (e) => {
+  composing = false;
+  if (e.data) sendInput({ type: 'text', text: e.data });
+  clearKbd();
+});
+kbd.addEventListener('keydown', (e) => {
+  if (composing || e.isComposing || e.keyCode === 229 || e.key === 'Process' || e.key === 'Unidentified' || e.key === 'Dead') return;
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.code === 'KeyV' || e.key === 'v' || e.key === 'V')) return; // paste 가 text 로 보낸다
+  if (e.key === 'Escape' && !e.repeat) {
+    const now = performance.now();
+    if (now - lastEsc < 600) { lastEsc = 0; e.preventDefault(); kbd.blur(); return; }
+    lastEsc = now;
+  }
+  e.preventDefault();
+  if (key('down', e.key, e.code, MODS(e))) keysDown.set(e.code || e.key, { key: e.key, code: e.code });
+});
+kbd.addEventListener('keyup', (e) => {
+  const id = e.code || e.key;
+  if (!keysDown.has(id)) return;
+  keysDown.delete(id); e.preventDefault();
+  key('up', e.key, e.code, MODS(e));
+  if (e.key === 'Meta') releaseKeys(); // macOS 는 Cmd 와 함께 누른 키의 keyup 을 주지 않는다
+});
+// keydown 을 막지 못한 입력(안드로이드 가상 키보드 등)은 여기서 text/키로 보낸다. 조합 중 입력은 compositionend 가 보낸다.
+kbd.addEventListener('input', (e) => {
+  const t = e.inputType || '';
+  if (composing || e.isComposing || t.indexOf('Composition') >= 0) return;
+  if (t === 'insertLineBreak' || t === 'insertParagraph') tap('Enter');
+  else if (t === 'deleteContentBackward') tap('Backspace');
+  else if (t === 'deleteContentForward') tap('Delete');
+  else if (e.data) sendInput({ type: 'text', text: e.data });
+  clearKbd();
+});
+kbd.addEventListener('paste', (e) => {
+  e.preventDefault();
+  const t = e.clipboardData && e.clipboardData.getData('text/plain');
+  if (t) sendInput({ type: 'text', text: t.slice(0, 5000) });
+});
+kbd.addEventListener('focus', () => { $('typing').hidden = false; stage.classList.add('typing'); });
+kbd.addEventListener('blur', () => {
+  $('typing').hidden = true; stage.classList.remove('typing');
+  releaseKeys(); composing = false; kbd.value = '';
+});
+
+/* ---------- 짚기 피드백(설계 §14) ---------- */
+// 짚기는 입력이 아니다. 좌표만 보내고 기기는 그 자리의 요소를 읽기만 한다. 그래서 보기 링크도 짚을 수 있다.
+// 확인 키는 공유 오리진의 localStorage 에 둔다. 오리진이 링크마다 달라 링크끼리 섞이지 않는다(§14.4).
+const MINE_KEY = 'qeploy-share-feedback', MINE_MAX = 30, BODY_MAX = 1000, NOTE_MAX = 300;
+const PROBE_GAP = 1050; // 서버 한도는 보는 사람마다 초당 1회
+const RESOLVED_TTL = 290 * 1000; // 서버는 짚기 결과를 5분 둔다. 그보다 조금 일찍 다시 짚는다
+const RESOLVED_MAX = 14.5 * 60 * 1000, KEEP_GAP = 60 * 1000; // 글을 쓰는 동안 1분에 한 번 늘려, 받은 때부터 15분까지
+const MAX_MARKS = 5, NUM = '①②③④⑤', SAME_VIEW_BITS = 10;
+const FB_STATE = {
+  NEW: ['받기 전', '공유한 사람이 아직 받지 않았습니다.'],
+  ACCEPTED: ['받음', '받은 상태입니다. 코딩 에이전트가 읽을 수 있고, 고치면 여기로 알려 드립니다.'],
+  DISMISSED: ['받지 않음', '공유한 사람이 이번에는 받지 않았습니다.'],
+  FIXED: ['고침', '지금 화면을 보고 확인하거나, 아직이면 다시 열어 주세요.'],
+  CONFIRMED: ['확인함', '고친 것을 확인했습니다.']
+};
+const PIN_FAIL = {
+  offline: '기기가 연결되어 있지 않아 짚을 수 없습니다.',
+  timeout: '기기가 답하지 않았습니다. 다시 짚어 주세요.',
+  busy: '짚기가 몰렸습니다. 잠시 뒤 다시 짚어 주세요.',
+  unsupported: '이 공유는 짚기를 지원하지 않습니다.'
+};
+const PIN_MISS = {
+  NO_ELEMENT: '이 자리에서 요소를 찾지 못했습니다. 짚은 자리와 화면만 보냅니다.',
+  UNSUPPORTED: '이 화면은 요소를 읽을 수 없습니다. 짚은 자리와 화면만 보냅니다.',
+  TIMEOUT: '요소를 찾는 데 오래 걸려 짚은 자리와 화면만 보냅니다.'
+};
+const comment = $('sh-c');
+let mine = loadMine(), mineBusy = 0, reopenId = 0, reopenDraft = '';
+
+function loadMine() {
+  try {
+    const v = JSON.parse(store('localStorage', MINE_KEY) || '[]');
+    if (!Array.isArray(v)) return [];
+    return v.filter((f) => f && Number.isSafeInteger(f.id) && f.id > 0 && typeof f.key === 'string' && FB_STATE[f.state])
+      .slice(-MINE_MAX)
+      .map((f) => ({ id: f.id, key: f.key, state: f.state, label: String(f.label || ''), comment: String(f.comment || ''), note: String(f.note || '') }));
+  } catch (_) { return []; }
+}
+const saveMine = () => store('localStorage', MINE_KEY, JSON.stringify(mine.slice(-MINE_MAX)));
+function watchMine() {
+  if (mine.length) send({ type: 'feedback-watch', items: mine.slice(-MINE_MAX).map((f) => ({ id: f.id, key: f.key })) });
+}
+const pinAvailable = () => S.pinOk && S.joined && !S.ended && S.online !== false;
+const chars = (s) => Array.from(s).length; // 서버처럼 코드 포인트로 센다
+
+// 누르고 있던 것은 떼고 들어간다. 기기에 누른 채로 남지 않게.
+function cancelPress() {
+  const pr = press;
+  if (!pr) return;
+  press = null; clearTimeout(pr.timer);
+  if (!pr.touch || pr.mode === 'drag') pointer('up', pr.p, pr.button || 'left', pr.n || 1);
+}
+function setPinMode(on) {
+  if (on === P.mode) return;
+  if (on) {
+    if (!pinAvailable()) return;
+    cancelPress(); pendingMove = null; wheel = null;
+    P.mode = true; // 이 뒤로 canInput() 이 거짓이다
+    if (document.activeElement === kbd) kbd.blur();
+  } else {
+    P.mode = false;
+    closeSheet(false);
+  }
+  render();
+}
+function closeSheet(clear) {
+  clearTimeout(P.qTimer);
+  marks = []; act = -1;
+  Object.assign(P, { queue: [], qTimer: 0, submitting: false, adding: false, conflict: null });
+  if (clear) comment.value = '';
+  if (document.activeElement === comment) comment.blur();
+  renderPin();
+}
+// 짚는다. add 면 새 곳(②…)이 되고, 아니면 지금 곳의 대상만 바뀐다. 쓰던 글은 남는다.
+function probePin(p, add) {
+  if (!pinAvailable()) { notify(PIN_FAIL.offline); return; }
+  let mk = A();
+  if (!mk || add) {
+    if (marks.length >= MAX_MARKS) { notify('짚은 곳은 ' + MAX_MARKS + '개까지입니다. 하나를 빼고 짚어 주세요.'); P.adding = false; renderPin(); return; }
+    mk = { ref: 'r' + (++refSeq), sent: 0, acked: 0 };
+    marks.push(mk); act = marks.length - 1;
+  }
+  P.adding = false;
+  mk.point = p;
+  reprobe(mk);
+  renderPin();
+}
+// 같은 곳을 다시 묻는다(대상이 바뀌었거나 결과가 지났다). 고른 칸은 처음으로 돌아간다
+function reprobe(mk) {
+  Object.assign(mk, { waiting: true, result: null, probeId: null, resolvedAt: 0, stale: false, scope: 0, preview: -1, peers: false });
+  if (P.conflict === mk.ref) P.conflict = null;
+  if (P.queue.indexOf(mk.ref) < 0) P.queue.push(mk.ref);
+  pumpProbes();
+}
+// 서버 한도는 보는 사람마다 초당 1회다. 곳마다 기다리는 짚기를 차례로 보낸다
+function pumpProbes() {
+  clearTimeout(P.qTimer); P.qTimer = 0;
+  while (P.queue.length) {
+    const mk = marks.find((x) => x.ref === P.queue[0]);
+    if (!mk || !mk.waiting || !mk.point) { P.queue.shift(); continue; }
+    const wait = P.lastSent + PROBE_GAP - Date.now();
+    if (wait > 0) { P.qTimer = setTimeout(pumpProbes, wait); return; }
+    P.queue.shift();
+    sendProbe(mk);
+  }
+}
+function sendProbe(mk) {
+  const probe = mk.point.screen ? { type: 'pin-probe', ref: mk.ref, screen: true }
+    : mk.point.rect ? { type: 'pin-probe', ref: mk.ref, rect: mk.point.rect } : { type: 'pin-probe', ref: mk.ref, x: mk.point.x, y: mk.point.y };
+  if (send(probe)) { mk.sent++; P.lastSent = P.keptAt = Date.now(); } // 서버는 다시 짚으면 결과 시간을 늘린다
+  else { mk.stale = true; mk.waiting = false; renderPin(); } // 소켓이 다시 이어지면 같은 곳을 다시 짚는다
+}
+function pinSocketLost() {
+  clearTimeout(P.qTimer);
+  Object.assign(P, { queue: [], qTimer: 0, submitting: false });
+  mineBusy = 0;
+  for (const mk of marks) {
+    mk.sent = 0; mk.acked = 0; mk.probeId = null;
+    if (mk.point) { mk.stale = true; mk.waiting = false; mk.result = null; }
+  }
+  renderPin(); renderMine(); // 확인·다시 열기는 연결이 이어질 때까지 쉰다
+}
+function markFailed(mk, reason) {
+  mk.waiting = false; mk.probeId = null; mk.result = null;
+  notify(PIN_FAIL[reason] || '짚지 못했습니다. 다시 짚어 주세요.');
+  if (marks.length === 1 && !comment.value.trim()) closeSheet(false); else renderPin();
+}
+// 답은 ref 로 그 곳에 짝짓는다(§15.5). 같은 곳을 거듭 짚으면 개수로 마지막 짚기의 답인지 안다
+function onPin(m) {
+  const id = typeof m.probeId === 'string' ? m.probeId : null;
+  const mk = marks.find((x) => x.ref === m.ref);
+  if (!mk) return; // 뺀 곳이거나 지난 연결의 답
+  if (m.state === 'pending' || (m.state === 'failed' && !id)) {
+    mk.acked++;
+    if (mk.acked !== mk.sent || !mk.waiting) return;
+    if (m.state === 'pending') mk.probeId = id; else markFailed(mk, m.reason);
+    return;
+  }
+  if (!id || id !== mk.probeId || mk.acked !== mk.sent || !mk.waiting) return; // 지난 짚기의 답
+  if (m.state === 'failed') { markFailed(mk, m.reason); return; }
+  if (m.state !== 'resolved') return;
+  mk.waiting = false; mk.resolvedAt = Date.now();
+  mk.result = { bounds: bounds(m.bounds), label: str(m.label), component: str(m.component), reason: str(m.reason), scopes: scopes(m.scopes),
+    // §15.4: 끈 영역 안의 요소 수, 빈 자리의 둘레(서버가 만든 이름)
+    region: typeof m.empty === 'boolean' ? { members: m.members | 0, empty: m.empty } : null, near: nearList(m.near),
+    view: viewOf(m.view) };
+  const d = m.defaultScope | 0;
+  mk.scope = d >= 0 && d < mk.result.scopes.length ? d : 0;
+  checkView(mk);
+  renderPin();
+  if (mk === A() && !comment.value && matchMedia('(pointer:fine)').matches) comment.focus({ preventScroll: true });
+}
+const str = (v) => (typeof v === 'string' && v ? v : null);
+// 범위 사다리(§15.3). 서버가 만든 이름과 테두리만 쓴다. 테두리가 없는 칸은 버린다
+function scopes(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const sc of list.slice(0, 6)) {
+    const b = sc && typeof sc === 'object' ? bounds(sc.bounds) : null;
+    if (!b || !str(sc.label)) continue;
+    const step = { kind: str(sc.kind) || 'group', label: sc.label.slice(0, 80), bounds: b };
+    // §15.3: 같은 것 모두 — 수와 화면 안 테두리(20개까지)
+    const pe = sc.peers && typeof sc.peers === 'object' ? sc.peers : null;
+    if (pe && Number.isInteger(pe.count) && pe.count >= 2) {
+      step.peers = { count: pe.count, bounds: (Array.isArray(pe.bounds) ? pe.bounds : []).slice(0, 20).map(bounds).filter(Boolean) };
+    }
+    out.push(step);
+  }
+  return out;
+}
+const hasCap = (c) => S.pinCaps.indexOf(c) >= 0;
+function nearList(list) {
+  if (!Array.isArray(list)) return [];
+  return list.slice(0, 4).map((n) => (n && typeof n === 'object' ? str(n.label) : null)).filter(Boolean).map((l) => l.slice(0, 80));
+}
+// 화면 지문(§15.5): 화면 종류의 해시와 픽셀 dHash. 서버가 만든다
+function viewOf(v) {
+  if (!v || typeof v !== 'object' || typeof v.screen !== 'string') return null;
+  return { screen: v.screen.slice(0, 32), dhash: typeof v.dhash === 'string' && /^[0-9a-f]{16}$/.test(v.dhash) ? v.dhash : null };
+}
+function bitsApart(a, b) {
+  let n = 0;
+  for (const i of [0, 8]) {
+    let x = (parseInt(a.slice(i, i + 8), 16) ^ parseInt(b.slice(i, i + 8), 16)) >>> 0;
+    while (x) { n += x & 1; x >>>= 1; }
+  }
+  return n;
+}
+// 모르면 같은 화면으로 본다(옛 기기). 화면 종류가 다르거나 픽셀이 10비트 넘게 다르면 다른 화면이다
+function sameView(a, b) {
+  if (!a || !b) return true;
+  if (a.screen !== b.screen) return false;
+  return !a.dhash || !b.dhash || bitsApart(a.dhash, b.dhash) <= SAME_VIEW_BITS;
+}
+// 다른 곳과 화면이 다르면 묻는다. 번호가 다른 화면을 가리키면 에이전트가 헷갈린다
+function checkView(mk) {
+  const other = marks.find((x) => x !== mk && x.result && x.result.view);
+  if (other && mk.result && !sameView(mk.result.view, other.result.view)) P.conflict = mk.ref;
+}
+const chosen = (mk) => (mk && mk.result && mk.result.scopes.length ? mk.result.scopes[mk.scope] || null : null);
+// 고른 범위의 이름(서버의 placeLabel 과 같은 뜻)
+function markLabel(mk) {
+  if (!mk) return '짚은 자리';
+  if (!mk.result) return mk.waiting ? '찾는 중…' : '짚지 못함';
+  const c = chosen(mk);
+  const name = c && c.kind !== 'element' ? c.label : mk.result.label || '짚은 자리';
+  // §15.3: 같은 것 모두를 골랐으면 그 수를 앞에(서버 placeLabel 과 같다)
+  return peersOn(mk) ? '같은 것 ' + c.peers.count + '개 모두 · ' + name : name;
+}
+const peersOn = (mk) => { const c = chosen(mk); return !!(mk && mk.peers && c && c.peers); };
+function togglePeers() {
+  const mk = A(), c = chosen(mk);
+  if (!mk || !c || !c.peers) return;
+  mk.peers = !mk.peers;
+  renderPin();
+}
+// 내 피드백 목록·알림에 보일 이름(서버의 selectedLabel 과 같다): 여러 곳이면 "① … 외 N곳"
+function listLabel() {
+  if (marks.length < 2) return markLabel(marks[0]);
+  return NUM[0] + ' ' + markLabel(marks[0]) + ' 외 ' + (marks.length - 1) + '곳';
+}
+function setScope(i, focus) {
+  const mk = A(), list = mk && mk.result ? mk.result.scopes : [];
+  if (!list.length) return;
+  const next = Math.max(0, Math.min(list.length - 1, i));
+  if (next === mk.scope) return;
+  mk.scope = next; mk.preview = -1;
+  // 같은 것 모두는 고른 칸의 것이다. 같은 것이 없는 칸으로 옮기면 꺼진다
+  if (!(mk.result.scopes[next] && mk.result.scopes[next].peers)) mk.peers = false;
+  renderPin();
+  if (focus) { const b = $('pin-scope').children[next]; if (b) b.focus({ preventScroll: true }); }
+}
+function activate(i) {
+  if (i < 0 || i >= marks.length || i === act) return;
+  act = i; P.adding = false;
+  renderPin();
+}
+function removeMark(i) {
+  const mk = marks[i];
+  if (!mk) return;
+  marks.splice(i, 1);
+  P.queue = P.queue.filter((r) => r !== mk.ref);
+  if (P.conflict === mk.ref) P.conflict = null;
+  if (!marks.length) { closeSheet(false); return; } // 글은 남는다
+  if (act > i || act >= marks.length) act--;
+  renderPin();
+}
+// 시트의 번호를 누르면 글 커서 자리에 ①을 넣는다(§15.5)
+function insertNum(i) {
+  const s = NUM[i], start = comment.selectionStart, end = comment.selectionEnd;
+  comment.setRangeText(s, start == null ? comment.value.length : start, end == null ? comment.value.length : end, 'end');
+  comment.focus({ preventScroll: true });
+  updateSend();
+}
+function bounds(b) {
+  if (!b || typeof b !== 'object') return null;
+  const n = (v) => (typeof v === 'number' && isFinite(v) ? Math.min(1, Math.max(0, v)) : NaN);
+  const r = { x: n(b.x), y: n(b.y), w: n(b.w), h: n(b.h) };
+  return [r.x, r.y, r.w, r.h].some(isNaN) || !r.w || !r.h ? null : r;
+}
+function renderPin() {
+  const mk = A(), open = P.mode && !!mk, sheet = $('sheet');
+  stage.classList.toggle('pin', P.mode);
+  $('pinhint').hidden = !P.mode || (open && !P.adding);
+  $('b-whole').hidden = !hasCap('pin-screen');
+  text('pinhint-t', P.adding ? NUM[marks.length] + ' 짚기 — 다음에 누르거나 끈 곳이 ' + NUM[marks.length] + '가 됩니다'
+    : hasCap('pin-region') ? '짚기 — 누르면 요소, 끌면 영역. 기기는 조작되지 않습니다' : '짚기 — 고칠 곳을 누르세요. 기기는 조작되지 않습니다');
+  sheet.hidden = !open;
+  placePin();
+  if (!open) return;
+  // 짚은 곳을 가리지 않게 반대편에 둔다
+  sheet.classList.toggle('top', mk.point.y > 0.55);
+  sheet.classList.toggle('left', mk.point.x > 0.5);
+  const r = mk.result;
+  let t, s = '';
+  if (mk.stale) t = '연결이 다시 이어지면 같은 곳을 다시 짚습니다';
+  else if (mk.waiting) t = mk.point.screen ? '화면을 담는 중입니다…' : mk.point.rect ? '끈 영역을 읽는 중입니다…' : '짚은 곳의 요소를 찾는 중입니다…';
+  else if (!r) t = '짚지 못했습니다. 다시 짚어 주세요.';
+  else if (r.reason) {
+    t = '짚은 자리'; s = PIN_MISS[r.reason] || PIN_MISS.NO_ELEMENT;
+    if (r.near.length) s += ' 둘레: ' + r.near.join(' · ');
+  } else {
+    const c = chosen(mk);
+    t = markLabel(mk);
+    if (c && c.kind === 'region') {
+      // 끈 영역: 안의 요소 수, 비었으면 둘레(§15.4)
+      s = r.region && r.region.empty ? (r.near.length ? '빈 자리 — 둘레: ' + r.near.join(' · ') : '빈 자리')
+        : '안의 요소 ' + (r.region ? r.region.members : 0) + '개' + (r.label ? ' · 가운데: ' + r.label : '');
+    } else if (c && c.kind !== 'element' && c.kind !== 'screen' && r.label) {
+      // 범위를 넓혔으면 처음 짚은 것을 함께 보인다. 에이전트도 둘 다 받는다
+      s = (mk.point.rect ? '끈 영역 가운데: ' : '처음 짚은 것: ') + r.label;
+    } else if (!c || c.kind === 'element') s = r.component ? '컴포넌트 ' + r.component : '';
+  }
+  if (marks.length > 1) t = NUM[act] + ' ' + t;
+  text('sh-t', t); text('sh-s', s);
+  $('sh-s').hidden = !s;
+  renderMarks();
+  // 화면이 바뀌었으면 묻는다(§15.5). 글은 남는다
+  const cf = P.conflict ? marks.findIndex((x) => x.ref === P.conflict) : -1;
+  $('sh-cf').hidden = cf < 0;
+  if (cf >= 0) {
+    text('cf-t', '화면이 바뀌었습니다. 앞의 짚기 ' + (marks.length - 1) + '개를 지우고 새로 시작할까요?');
+    text('cf-new', '앞의 ' + (marks.length - 1) + '개 지우기'); text('cf-keep', NUM[cf] + ' 빼기');
+  }
+  $('sh-add').hidden = marks.length >= MAX_MARKS || cf >= 0;
+  $('sh-add').setAttribute('aria-pressed', P.adding ? 'true' : 'false');
+  text('sh-add', P.adding ? NUM[marks.length] + '를 짚으세요 · 취소' : '+ 더 짚기');
+  // 사다리가 없는 결과(Android·iOS)에서도 화면 전체로 바꿀 수 있게. 같은 곳 다시 짚기처럼 글은 남는다
+  $('sh-w').hidden = !hasCap('pin-screen') || !!mk.point.screen || mk.waiting || !!(r && r.scopes.length);
+  const many = marks.length > 1;
+  text('sh-h', S.owner
+    ? (many ? '짚은 곳 ' + marks.length + '개와 번호를 그린 화면이 ' : '') + '받은 상태로 저장되어 코딩 에이전트(MCP)가 바로 읽을 수 있습니다.'
+    : (many ? '글과 짚은 곳 ' + marks.length + '개, 번호를 그린 화면이' : '글과 짚은 순간의 화면 한 장이') + ' 공유한 사람에게 갑니다. 공유한 사람이 받으면 코딩 에이전트가 읽습니다.');
+  updateSend();
+}
+// 짚은 곳 목록(②부터 보인다). 번호를 누르면 글에 넣고, 이름을 누르면 그 곳을 다룬다
+function renderMarks() {
+  const list = $('sh-marks');
+  list.hidden = marks.length < 2;
+  list.textContent = '';
+  if (marks.length < 2) return;
+  marks.forEach((mk, i) => {
+    const li = el('li', i === act ? 'on' : '');
+    const num = button(NUM[i], 'mk-n', () => insertNum(i));
+    num.setAttribute('aria-label', NUM[i] + ' 글에 넣기');
+    const name = button(markLabel(mk), 'mk-l', () => activate(i));
+    if (i === act) name.setAttribute('aria-current', 'true');
+    const x = button('×', 'icon mk-x', () => removeMark(i));
+    x.setAttribute('aria-label', '짚은 곳 ' + (i + 1) + ' 빼기');
+    li.append(num, name, x);
+    list.append(li);
+  });
+}
+const FULL = { x: 0, y: 0, w: 1, h: 1 };
+function frame(el, b) {
+  el.hidden = !b;
+  if (!b) return;
+  el.style.left = view.x + b.x * view.w + 'px'; el.style.top = view.y + b.y * view.h + 'px';
+  el.style.width = b.w * view.w + 'px'; el.style.height = b.h * view.h + 'px';
+}
+// 고른 칸의 테두리. 사다리가 없으면 요소, 화면을 짚었으면 화면 전체
+function markBounds(mk) {
+  const r = mk && mk.result, c = chosen(mk);
+  return c ? c.bounds : r && r.bounds ? r.bounds : r && mk.point.screen && !r.reason ? FULL : null;
+}
+function placePin() {
+  const dot = $('pin-dot'), box = $('pin-box'), mk = P.mode && view.w ? A() : null;
+  const p = mk ? mk.point : null, r = mk ? mk.result : null, c = chosen(mk);
+  const b = mk ? markBounds(mk) : null;
+  dot.hidden = !p || !!b || !!p.screen || !!p.rect;
+  // 끈 영역은 답을 기다리는 동안 그 사각형을 그대로 보인다
+  if (!pinDrag) frame($('pin-rect'), p && p.rect && !b ? p.rect : null);
+  frame(box, b);
+  frame($('pin-orig'), c && c.kind !== 'element' && r.bounds ? r.bounds : null);
+  const prev = r && mk.preview >= 0 && mk.preview !== mk.scope ? r.scopes[mk.preview] : null;
+  frame($('pin-prev'), prev ? prev.bounds : null);
+  // §15.8: 같은 것 모두를 켜면 나머지는 점선으로
+  const peerbox = $('pin-peerbox');
+  peerbox.textContent = '';
+  if (mk && peersOn(mk) && view.w) {
+    c.peers.bounds.forEach((pb) => {
+      if (b && Math.abs(pb.x - b.x) < 0.002 && Math.abs(pb.y - b.y) < 0.002) return; // 고른 칸 자신
+      const o = el('div', 'pin-peer'); frame(o, pb); peerbox.append(o);
+    });
+  }
+  dot.classList.toggle('wait', !!(p && mk.waiting));
+  if (!b && p && !p.screen && !p.rect) {
+    dot.style.left = view.x + p.x * view.w + 'px'; dot.style.top = view.y + p.y * view.h + 'px';
+  }
+  placeMarks();
+  placeScope(b);
+}
+// 여러 곳(§15.5): 다른 곳은 옅은 테두리, 모든 곳에 번호 배지. 번호는 프롬프트·번호 그린 화면과 같다
+function placeMarks() {
+  const layer = $('pin-marks');
+  layer.textContent = '';
+  if (!P.mode || marks.length < 2 || !view.w) return;
+  marks.forEach((mk, i) => {
+    const b = markBounds(mk), p = mk.point;
+    if (i !== act && b) { const o = el('div', 'pin-other'); frame(o, b); layer.append(o); }
+    const at = b || (p && p.rect) || p;
+    if (!at) return;
+    const badge = el('span', 'pin-badge' + (i === act ? ' on' : ''), NUM[i]);
+    badge.setAttribute('aria-label', '짚은 곳 ' + (i + 1));
+    badge.style.left = view.x + at.x * view.w + 'px'; badge.style.top = view.y + at.y * view.h + 'px';
+    layer.append(badge);
+  });
+}
+// 범위 막대: 데스크톱은 고른 테두리 바로 위(자리가 없으면 아래), 폰은 시트 맨 위(§15.8)
+const narrow = matchMedia('(max-width: 600px), (pointer: coarse)');
+function placeScope(b) {
+  const bar = $('pin-scope'), mk = P.mode ? A() : null, list = mk && mk.result ? mk.result.scopes : [];
+  if (list.length < 2 || !b) { bar.hidden = true; return; }
+  if (bar.dataset.for !== mk.ref + ':' + mk.probeId + ':' + list.length) {
+    bar.textContent = '';
+    list.forEach((sc, i) => {
+      const btn = el('button', '', sc.label);
+      btn.type = 'button';
+      btn.setAttribute('role', 'radio');
+      btn.addEventListener('click', () => setScope(i, false));
+      const on = () => { const m = A(); if (m && m.preview !== i) { m.preview = i; placePin(); } };
+      const off = () => { const m = A(); if (m && m.preview === i) { m.preview = -1; placePin(); } };
+      btn.addEventListener('pointerenter', on); btn.addEventListener('focus', on);
+      btn.addEventListener('pointerleave', off); btn.addEventListener('blur', off);
+      bar.append(btn);
+    });
+    bar.dataset.for = mk.ref + ':' + mk.probeId + ':' + list.length;
+  }
+  Array.from(bar.children).forEach((btn, i) => {
+    if (btn.classList.contains('pin-peers')) return;
+    btn.setAttribute('aria-checked', String(i === mk.scope));
+    btn.tabIndex = i === mk.scope ? 0 : -1;
+  });
+  // §15.8: 같은 것 모두 토글. 고른 칸에 같은 것이 있을 때만 보인다(글 칸 밖에서 A)
+  let tog = bar.querySelector('.pin-peers');
+  if (!tog) {
+    tog = el('button', 'pin-peers', '');
+    tog.type = 'button';
+    tog.addEventListener('click', togglePeers);
+    bar.append(tog);
+  }
+  const cs = chosen(mk);
+  tog.hidden = !(cs && cs.peers);
+  if (cs && cs.peers) {
+    tog.textContent = '같은 것 ' + cs.peers.count + '개' + (mk.peers ? ' 모두' : '');
+    tog.setAttribute('aria-pressed', String(!!mk.peers));
+    tog.title = '이 모양 전부를 고르기(A)';
+  }
+  bar.hidden = false;
+  const sheet = $('sheet');
+  if (narrow.matches) {
+    if (bar.parentNode !== sheet) sheet.insertBefore(bar, sheet.firstChild);
+    bar.style.left = bar.style.top = '';
+    return;
+  }
+  if (bar.parentNode !== stage) stage.append(bar);
+  const top = view.y + b.y * view.h, bottom = top + b.h * view.h;
+  const h = bar.offsetHeight, w = bar.offsetWidth, sw = stage.clientWidth, sh = stage.clientHeight;
+  const y = top - h - 6 >= 4 ? top - h - 6 : Math.min(bottom + 6, sh - h - 4);
+  bar.style.top = Math.max(4, y) + 'px';
+  bar.style.left = Math.max(8, Math.min(view.x + b.x * view.w, sw - w - 8)) + 'px';
+}
+function updateSend() {
+  const n = chars(comment.value);
+  text('sh-n', n + '/' + BODY_MAX);
+  const notReady = !marks.length || marks.some((mk) => !mk.result || mk.waiting || mk.stale);
+  $('sh-ok').disabled = notReady || !!P.conflict || P.submitting || !S.joined || !comment.value.trim() || n > BODY_MAX;
+  text('sh-ok', P.submitting ? '보내는 중' : '보내기');
+}
+// 서버는 결과를 5분 두고, 다시 짚거나 pin-keep 을 보내면 받은 때부터 15분까지 늘린다. 조금 일찍 본다
+const expiresAt = (mk) => Math.min(mk.resolvedAt + RESOLVED_MAX, Math.max(mk.resolvedAt, P.keptAt) + RESOLVED_TTL);
+function keepPins() {
+  if (!marks.some((mk) => mk.result) || Date.now() - P.keptAt < KEEP_GAP) return;
+  if (send({ type: 'pin-keep' })) P.keptAt = Date.now();
+}
+function submitPin() {
+  if ($('sh-ok').disabled) return;
+  const old = marks.filter((mk) => Date.now() > expiresAt(mk));
+  if (old.length) {
+    // 서버가 결과를 버렸을 때다. 그 곳만 다시 짚고, 화면이 바뀌었을 수 있으니 확인한 뒤 보내게 한다
+    old.forEach(reprobe);
+    notify('짚은 지 오래되어 ' + (marks.length > 1 ? old.map((mk) => NUM[marks.indexOf(mk)]).join('') + '를 ' : '같은 곳을 ') + '다시 짚었습니다. 대상을 확인하고 보내 주세요.');
+    renderPin();
+    return;
+  }
+  const msg = { type: 'pin-submit', comment: comment.value.trim(), marks: marks.map((mk) => {
+    const one = { probeId: mk.probeId };
+    if (mk.result.scopes.length) one.scope = mk.scope;
+    if (peersOn(mk)) one.peers = true;
+    return one;
+  }) };
+  if (send(msg)) { P.submitting = true; updateSend(); }
+}
+// 보낼 때 서버에 없던 곳(시간이 지났다). 그 곳만 다시 짚는다
+function onPinMissing(m) {
+  if (!P.submitting) return;
+  P.submitting = false;
+  const ids = Array.isArray(m.probeIds) ? m.probeIds : [];
+  const lost = marks.filter((mk) => ids.indexOf(mk.probeId) >= 0);
+  lost.forEach(reprobe);
+  notify('짚은 지 오래되어 ' + (marks.length > 1 ? lost.map((mk) => NUM[marks.indexOf(mk)]).join('') + '를 ' : '같은 곳을 ') + '다시 짚었습니다. 대상을 확인하고 보내 주세요.');
+  renderPin();
+}
+function onFeedback(m) {
+  const id = Number(m.id), state = FB_STATE[m.state] ? m.state : null;
+  if (!Number.isSafeInteger(id) || id <= 0 || !state) return;
+  if (typeof m.key === 'string' && m.key && P.submitting) {
+    // 방금 보낸 것. 확인 키는 이때 한 번만 온다
+    mine = loadMine().filter((f) => f.id !== id); // 다른 탭이 저장한 것을 덮지 않게 다시 읽는다
+    mine.push({ id, key: m.key, state, label: listLabel(), comment: comment.value.trim().slice(0, 200), note: '' });
+    saveMine();
+    closeSheet(true);
+    notify(state === 'ACCEPTED' ? '보냈습니다. 코딩 에이전트가 바로 읽을 수 있습니다.' : '보냈습니다. 공유한 사람이 받으면 코딩 에이전트에게 갑니다.');
+    renderMine(); render();
+    return;
+  }
+  const f = mine.find((x) => x.id === id);
+  if (!f) return;
+  const was = f.state, wasNote = f.note;
+  f.state = state;
+  f.note = state === 'FIXED' && typeof m.note === 'string' ? m.note.slice(0, NOTE_MAX) : state === 'FIXED' ? f.note : '';
+  if (mineBusy === id) mineBusy = 0;
+  if (reopenId === id && state !== 'FIXED') { reopenId = 0; reopenDraft = ''; }
+  if (was !== state || wasNote !== f.note) saveMine(); // 같은 값을 다시 쓰지 않는다. 다른 탭에 storage 이벤트를 만들지 않게
+  if (state === 'FIXED' && was !== 'FIXED') notify('고쳤다는 알림이 왔습니다 — ' + (f.label || '짚은 자리') + '. 지금 화면을 보고 확인해 주세요.');
+  renderMine(); render();
+}
+
+const el = (tag, cls, txt) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (txt != null) e.textContent = txt;
+  return e;
+};
+function button(label, cls, onClick) {
+  const b = el('button', cls, label);
+  b.type = 'button';
+  b.addEventListener('click', onClick);
+  return b;
+}
+// 기기·손님이 보낸 값은 모두 textContent 로만 그린다.
+function renderMine() {
+  const list = $('mine-l'), focused = document.activeElement && document.activeElement.id === 'ro-c';
+  list.textContent = '';
+  for (const f of mine.slice().reverse()) {
+    const li = el('li', 'fb'), head = el('div', 'fb-h'), [name, desc] = FB_STATE[f.state];
+    head.append(el('span', 'chip s-' + f.state, name), el('span', 'fb-l', f.label || '짚은 자리'));
+    li.append(head);
+    if (f.comment) li.append(el('p', 'fb-c', f.comment));
+    if (f.state === 'FIXED' && f.note) li.append(el('p', 'fb-n', '고친 내용: ' + f.note));
+    li.append(el('p', 'fb-d', desc));
+    if (f.state === 'FIXED') {
+      const busy = mineBusy === f.id || !S.joined, row = el('div', 'row');
+      if (reopenId === f.id) {
+        const ta = el('textarea');
+        ta.id = 'ro-c'; ta.rows = 2; ta.maxLength = BODY_MAX; ta.value = reopenDraft;
+        ta.setAttribute('aria-label', '다시 여는 까닭');
+        ta.placeholder = '무엇이 아직 맞지 않는지 적어 주세요';
+        const ok = button('다시 열기', 'pri', () => {
+          const c = ta.value.trim();
+          if (!c || chars(c) > BODY_MAX) { notify('다시 여는 까닭을 1~' + BODY_MAX + '자로 써 주세요.'); return; }
+          if (send({ type: 'feedback-reopen', id: f.id, key: f.key, comment: c })) { mineBusy = f.id; renderMine(); }
+        });
+        ta.addEventListener('input', () => { reopenDraft = ta.value; });
+        ok.disabled = busy;
+        row.append(button('취소', '', () => { reopenId = 0; reopenDraft = ''; renderMine(); }), ok);
+        li.append(ta, row);
+        if (focused) setTimeout(() => ta.focus({ preventScroll: true }), 0);
+      } else {
+        const yes = button('확인', 'pri', () => {
+          if (send({ type: 'feedback-confirm', id: f.id, key: f.key })) { mineBusy = f.id; renderMine(); }
+        });
+        const again = button('다시 열기', '', () => {
+          reopenId = f.id; reopenDraft = ''; renderMine();
+          const ta = $('ro-c');
+          if (ta) ta.focus({ preventScroll: true });
+        });
+        yes.disabled = again.disabled = busy;
+        row.append(again, yes);
+        li.append(row);
+      }
+    }
+    list.append(li);
+  }
+}
+
+$('b-pin').addEventListener('click', () => setPinMode(!P.mode));
+// 끌기로 영역(§15.4). 누른 뒤 10px 넘게 움직이면 끌기다(터치 스크롤 판정과 같은 기준). 두 번째 손가락이 닿으면
+// 사각형을 버리고 확대로 넘긴다. 끌기를 모르는 기기면 지금처럼 탭만 짚는다. Shift 를 누른 채면 새 곳(②…)이다(§15.5)
+const rectOf = (a, b) => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) });
+canvas.addEventListener('pointerdown', (e) => {
+  if (!P.mode || !hasCap('pin-region')) return;
+  if (pinDrag) { pinDrag = null; frame($('pin-rect'), null); return; }
+  const p = ratio(e, false);
+  if (p) pinDrag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, p0: p, p1: null, on: false, add: e.shiftKey };
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (!pinDrag || e.pointerId !== pinDrag.id) return;
+  if (!pinDrag.on && Math.hypot(e.clientX - pinDrag.x0, e.clientY - pinDrag.y0) > 10) {
+    pinDrag.on = true;
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* 무시 */ }
+  }
+  if (pinDrag.on) { pinDrag.p1 = ratio(e, true); frame($('pin-rect'), rectOf(pinDrag.p0, pinDrag.p1)); }
+});
+function endDrag(e, cancel) {
+  if (!pinDrag || e.pointerId !== pinDrag.id) return;
+  const d = pinDrag;
+  pinDrag = null;
+  if (!d.on || cancel || !d.p1) { placePin(); return; }
+  P.skipClick = true; // 끌기 뒤에 오는 click 은 짚기가 아니다
+  const r = rectOf(d.p0, d.p1);
+  if (r.w < 0.01 || r.h < 0.01) { placePin(); return; } // 선 하나: 영역이라 할 수 없다
+  probePin({ x: r4(r.x + r.w / 2), y: r4(r.y + r.h / 2), rect: { x: r4(r.x), y: r4(r.y), w: r4(r.w), h: r4(r.h) } }, d.add || P.adding);
+}
+canvas.addEventListener('pointerup', (e) => endDrag(e, false));
+canvas.addEventListener('pointercancel', (e) => endDrag(e, true));
+canvas.addEventListener('click', (e) => {
+  if (!P.mode) return;
+  if (P.skipClick) { P.skipClick = false; return; }
+  const p = ratio(e, false);
+  if (!p) return;
+  e.preventDefault();
+  probePin(p, e.shiftKey || P.adding);
+});
+comment.addEventListener('input', () => { updateSend(); keepPins(); });
+comment.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.isComposing) { e.preventDefault(); submitPin(); }
+  else if (e.key === 'Escape' && !e.isComposing) {
+    e.stopPropagation();
+    if (P.adding) { P.adding = false; renderPin(); } else if (comment.value.trim()) comment.blur(); else closeSheet(true);
+  }
+});
+$('sh-ok').addEventListener('click', submitPin);
+// 화면 전체(§15.6): 같은 곳을 다시 짚듯 대상만 화면으로 바뀌고 글은 남는다. 더 짚기 중이면 새 곳이다
+$('b-whole').addEventListener('click', () => { if (P.mode) probePin({ x: 0.5, y: 0.5, screen: true }, P.adding); });
+$('sh-w').addEventListener('click', () => { if (P.mode) probePin({ x: 0.5, y: 0.5, screen: true }, false); });
+// 더 짚기(§15.5): 다음 탭·끌기가 새 곳이 된다. 데스크톱은 Shift+클릭·Shift+끌기로 바로
+$('sh-add').addEventListener('click', () => { P.adding = !P.adding; renderPin(); });
+$('cf-new').addEventListener('click', () => {
+  const keep = marks.find((x) => x.ref === P.conflict);
+  if (!keep) return;
+  marks = [keep]; act = 0; P.conflict = null;
+  P.queue = P.queue.filter((r) => r === keep.ref);
+  renderPin();
+});
+$('cf-keep').addEventListener('click', () => {
+  const i = marks.findIndex((x) => x.ref === P.conflict);
+  P.conflict = null;
+  if (i >= 0) removeMark(i); else renderPin();
+});
+$('pin-scope').addEventListener('keydown', (e) => {
+  const mk = A();
+  if (!mk) return;
+  if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); setScope(mk.scope + 1, true); }
+  else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); setScope(mk.scope - 1, true); }
+});
+narrow.addEventListener('change', () => placePin());
+$('sh-x').addEventListener('click', () => closeSheet(true));
+$('b-mine').addEventListener('click', () => {
+  const panel = $('mine');
+  panel.hidden = !panel.hidden;
+  if (!panel.hidden) renderMine();
+  render();
+});
+$('mine-x').addEventListener('click', () => { $('mine').hidden = true; render(); $('b-mine').focus(); });
+// 글을 쓰는 중에도 범위를 바꾼다. 맨 화살표는 글 칸의 커서 이동이라 Alt 와 함께만 받는다(§15.8)
+document.addEventListener('keydown', (e) => {
+  const mk = A();
+  if (!e.altKey || e.isComposing || !P.mode || !mk || !mk.result || !mk.result.scopes.length) return;
+  if (e.key === 'ArrowUp') { e.preventDefault(); setScope(mk.scope + 1, false); }
+  else if (e.key === 'ArrowDown') { e.preventDefault(); setScope(mk.scope - 1, false); }
+});
+// 같은 것 모두(§15.8): 글 칸 밖에서 A. 글을 쓰는 중에는 글자다
+document.addEventListener('keydown', (e) => {
+  if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing || !P.mode || (e.key !== 'a' && e.key !== 'A')) return;
+  const t = e.target;
+  if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT' || t.isContentEditable || t === kbd)) return;
+  const mk = A(), c = chosen(mk);
+  if (!c || !c.peers) return;
+  e.preventDefault();
+  togglePeers();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || e.target === kbd || e.isComposing) return;
+  const panel = $('mine');
+  if (!panel.hidden && panel.contains(document.activeElement)) { panel.hidden = true; render(); $('b-mine').focus(); return; }
+  if (!P.mode) return;
+  if (P.adding) { P.adding = false; renderPin(); return; }
+  if (marks.length) { if (!comment.value.trim()) closeSheet(true); return; }
+  setPinMode(false);
+});
+// 같은 링크를 연 다른 탭이 남긴 것도 함께 보고 지켜본다.
+addEventListener('storage', (e) => {
+  if (e.key !== MINE_KEY) return;
+  const known = new Set(mine.map((f) => f.id));
+  mine = loadMine();
+  const fresh = mine.filter((f) => !known.has(f.id)).map((f) => ({ id: f.id, key: f.key }));
+  if (fresh.length) send({ type: 'feedback-watch', items: fresh });
+  renderMine(); render();
+});
+
+/* ---------- 버튼·이름 ---------- */
+$('b-req').addEventListener('click', () => {
+  if (S.joined && !S.hasControl && !S.pending && send({ type: 'request-control' })) { S.pending = true; render(); }
+});
+$('b-rel').addEventListener('click', () => { send({ type: 'release-control' }); setControl(false); });
+$('b-back').addEventListener('click', () => sendInput({ type: 'nav', action: 'back' }));
+$('b-fwd').addEventListener('click', () => sendInput({ type: 'nav', action: 'forward' }));
+$('b-reload').addEventListener('click', () => sendInput({ type: 'nav', action: 'reload' }));
+$('b-kbd').addEventListener('click', () => {
+  if (document.activeElement === kbd) kbd.blur(); // 닫힌 모바일 키보드를 다시 띄운다
+  kbd.focus({ preventScroll: true });
+});
+$('nameform').addEventListener('submit', (e) => {
+  e.preventDefault();
+  S.name = $('name').value.trim().slice(0, 20);
+  store('localStorage', NAME_KEY, S.name || null);
+  $('namebox').hidden = true;
+  connect();
+});
+
+new ResizeObserver(() => draw()).observe(stage);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  if (!busy) pump();
+  if (S.timer) connect();
+});
+addEventListener('online', () => { if (S.timer) connect(); });
+
+let status = 0;
+try { const nav = performance.getEntriesByType('navigation')[0]; status = (nav && nav.responseStatus) || 0; } catch (_) { /* 무시 */ }
+if (status === 410 || status === 404) end('gone');
+else if (S.secret) connect();
+else {
+  $('name').value = store('localStorage', NAME_KEY) || '';
+  $('namebox').hidden = false;
+  render();
+  $('name').focus();
+}
+})();
+</script>
+</body>
+</html>

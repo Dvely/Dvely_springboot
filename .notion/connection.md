@@ -66,7 +66,7 @@ AuditRecorder(횡단) ──→ Project/Deploy Agent/ResultApprovalGate/ResultAp
 
 현재 중요한 경계:
 
-- Chat 메시지 저장은 Decision Agent 실행으로 바로 이어진다(더 이상 별도 진입점이 아니다. §7 참고). CHAT으로 분류된 요청은 `ChatAgentService`가, 서버/서비스 운영 질의는 Cloud Ops Agent가 처리한다(§8 참고).
+- Chat 메시지 저장은 Decision Agent 실행으로 바로 이어진다(더 이상 별도 진입점이 아니다. §7 참고). 메시지에 프리뷰에서 짚은 곳(`pins`, #575)이 있으면 `chat_message_pins` 에 함께 저장되고, `AgentMessageService`(계획 이력)와 `CodeAgentService`(CODE 지시)가 `PreviewPinService` 로 그 블록을 붙인다. 짚기 결과는 Preview 게이트웨이가 문서에 넣은 브리지가 만든다(설계 §16). CHAT으로 분류된 요청은 `ChatAgentService`가, 서버/서비스 운영 질의는 Cloud Ops Agent가 처리한다(§8 참고).
 - Agent task, plan, PreviewSession은 DB에 영속화되며 DB queue worker가 lease로 실행을 claim한다(메모리 전용이 아니다. §8 참고).
 - PreviewSession은 Agent를 거치지 않는 경로로도 만들어진다(Issue #94): `Project → ProjectPreviewService → Docker PreviewSession(task_id NULL)`. 준비(clone/build/serve)는 `previewExecutor`에서 비동기로 돌고, 절차 자체는 CODE 스텝과 `PreviewWorkspaceService`를 공유한다.
 - Deployment는 프로젝트 `frontendHostingType` 으로 갈린다 — `GITHUB_PAGES`(workflow), `S3`(사용자 AWS 버킷, worker 안에서 동기 완료), `EC2`(Provisioning 의 웹 전용 서버로 위임, `SERVER_PROVISION` 승인). 백엔드는 Provisioning(EC2·RDS/EC2 DB)이 사용자 AWS 계정에 만든다(`api.md` §10.1·§19, `state.md` §3.11).
@@ -1086,7 +1086,7 @@ InfrastructureChangeApprovalHandler(인프라 설정 승인/거절 집행)
 
 PAT 경로(`ApiTokenAuthenticator`)는 SHA-256 + UNIQUE 인덱스 조회 1회 + `last_used_at` 1시간 스로틀로 이미 가벼워 이번 단위에서 건드리지 않았다.
 
-PAT 인증이 성공한 뒤 같은 필터가 쓰기를 두 번 거른다(#453). ① 변경 메서드(POST/PUT/PATCH/DELETE)인데 `READ` 토큰이면 403. ② `WRITE` 토큰이어도 `METHOD 경로` 가 허용 목록 `PAT_WRITABLE`(배포 생성·재시도, 환경변수 추가·수정, 도메인 추가 — `api.md` §18.3)에 없으면 403. 두 경우 모두 컨트롤러에 닿기 전에 필터가 응답을 직접 쓴다. 이 목록은 `agent-tools/packages/client`(npm `@qeploy/client`, MCP·CLI 가 공유)가 실제로 부르는 쓰기와 맞춰 두며, `JwtAuthenticationFilterTest` 가 클라이언트의 쓰기 호출이 목록 밖으로 나가지 않는지 대조한다. 브라우저 JWT 경로는 이 거름을 타지 않는다.
+PAT 인증이 성공한 뒤 같은 필터가 쓰기를 두 번 거른다(#453). ① 변경 메서드(POST/PUT/PATCH/DELETE)인데 `READ` 토큰이면 403. ② `WRITE` 토큰이어도 `METHOD 경로` 가 허용 목록 `PAT_WRITABLE`(배포 생성·재시도, 환경변수 추가·수정, 도메인 추가, 내 기기 공유 만들기·끝내기 — `api.md` §18.3)에 없으면 403. 두 경우 모두 컨트롤러에 닿기 전에 필터가 응답을 직접 쓴다. 이 목록은 `agent-tools/packages/client`(npm `@qeploy/client`, MCP·CLI 가 공유)가 실제로 부르는 쓰기와 맞춰 두며, `JwtAuthenticationFilterTest` 가 클라이언트의 쓰기 호출이 목록 밖으로 나가지 않는지 대조한다. 브라우저 JWT 경로는 이 거름을 타지 않는다.
 
 ### 18.2 폐기 토큰: 캐시와 DB의 관계
 
@@ -1174,3 +1174,59 @@ LLM 호출에 실릴 키가 어디서 오는지. **배포 설정에서 오는 �
 - **코딩 에이전트는 두 경로로 갈린다** — 계획·채팅은 위 chat-completions 경로로, 코드 생성은 `CodeAgentService` → `CodingAgentWorkspaceBridge` → `CodingAgentExecutionService`(벤더 CLI)로 간다. 양쪽이 **같은 벤더 크리덴셜**을 읽으므로 사용자는 키를 한 번만 등록한다.
 - `CodingAgentWorkspaceBridge` 가 CLI 에 넘기는 프롬프트는 결과 요약을 요청과 같은 언어로(알 수 없으면 한국어) 쓰라고 지시한다(#469, PR #470). 그 요약이 태스크 `summary` 와 결과 메시지로 그대로 사용자에게 간다.
 - `GET /agent/ai-providers`(`AiProviderQueryService`)도 같은 크리덴셜을 근거로 목록을 낸다. 배포 설정 키를 보지 않는다.
+- **기본 스킬(#725)** 은 키와 별개로 같은 코드 생성 경로를 탄다. 키가 아니라 사용자 설정(`coding_agent_preferences`)에서 온다.
+
+```text
+CodeAgentService (CLAUDE_CODE·CODEX 갈래에서만)
+→ AgentSkillService.skillsFor(userId)              ← agentskill 패키지. 행 없으면 켜짐, 끄면 CodingAgentSkills.NONE
+   → DefaultSkillCatalog (classpath coding-agent/skills/, 기동 때 한 번 읽음)
+→ CodingAgentWorkspaceBridge.run(…, skills)        ← "읽고 따르라" 안내(스킬이 있을 때만). Claude 는 SKILL.md 경로까지, Codex 는 이름만
+→ CodingAgentExecutionService.run(…, skills)       ← CodingAgentCommand.skills 에 싣는다
+→ ClaudeCodeCliAdapter / CodexCliAdapter           ← CodingAgentSkillLayout: 넣을 자리·플래그
+   · Claude: /opt/qeploy-skills (plugin) + --allowedTools Read(//opt/qeploy-skills/**) --plugin-dir /opt/qeploy-skills
+   · Codex : /etc/codex/skills (플래그 없음)
+→ CodingAgentContainerRunner.run(…, staged)        ← 컨테이너 시작 뒤·첫 exec 전 archive API 로 넣는다(워크스페이스 밖)
+```
+
+- 의존 방향: `agent.application.service`(CodeAgentService) → `agentskill.application`. `agentskill` → `agent`(포트 타입 `CodingAgentSkills`·`AiProvider`). `agentskill` 은 `aiaccount` 를 모른다.
+- `GET·PUT /api/v1/agent/skills`(`AgentSkillController`) 가 같은 서비스로 스위치를 읽고 쓴다(api.md §9.7).
+
+## 20. 내 기기 프리뷰 공유 연결 (Issue #652 · #656)
+
+```
+qeploy CLI ── POST /api/v1/device-shares ─────────▶ DeviceShareController → DeviceShareService → device_share_links
+   │                                                    (보기 토큰·제어 비밀 해시, 사용자당 5개)
+   └── WS /api/v1/device-shares/{id}/tunnel?v=1 ──▶ JwtAuthenticationFilter(PAT) → TunnelHandshakeInterceptor(주인·상태·WRITE)
+         (Authorization 헤더)                          → DeviceTunnelHandler → ShareSessionRegistry.attachDevice
+                                                                                   │
+보는 사람 브라우저                                                                  ▼
+  GET <토큰>.share.…/__qeploy/view ──▶ ShareHostFilter(보안 체인 앞, 체인으로 안 넘김) → viewer.html(엄격 CSP)
+  WS  <토큰>.share.…/__qeploy/ws   ──▶ ShareHostFilter(통과) → ViewerHandshakeInterceptor(호스트·토큰·상태)
+                                       → ViewerSocketHandler → ShareSessionRegistry.join(내 제어 비밀이면 주인)
+
+ShareSession(링크 하나): 기기 SCREEN_FRAME → jpeg: 보는 사람마다 "최신 한 장" · h264: GOP(2MiB) 보관 + 보는 사람마다
+                         VideoBacklog 순서 큐(3MiB) (WebSocketViewerChannel, 가상 스레드 펌프: 텍스트 → 영상 → JPEG)
+                         키 프레임이 필요하면 기기에 KEYFRAME_REQUEST(0x65, 1초에 한 번)
+                         조작권 가진 사람의 input → 기기 INPUT · 손님 request-control → 기기 CONTROL_REQUEST → CONTROL_DECISION
+회수: DELETE /device-shares/{id} → ShareSessionRegistry.end → 기기 GOODBYE · 보는 사람 ended
+점검: ShareSessionRegistry 15초(만료·조작권 시간) · DeviceShareService 15초(DB 에 없거나 끝난 링크 — 탈퇴 CASCADE)
+
+짚기 피드백(#681, 설계 §14):
+  뷰어 pin-probe ──▶ ShareSession(메모리) ──PIN_PROBE 0x66──▶ 기기 ──PIN_RESULT 0x67──▶ PinResultSanitizer(아는 필드만)
+                     → 뷰어 pin(resolved: 테두리·이름만, 소스 후보 없음) · 결과는 보는 사람마다 하나, 5분(1초 틱이 5초 답 없음·5분 정리)
+  뷰어 pin-submit·feedback-watch·confirm·reopen ──▶ ViewerSocketHandler → ShareFeedbackService(세션 밖, DB)
+                     → device_share_feedback(+images·notes) · 뷰어 feedback(id·확인 키) · 기기 FEEDBACK_NOTICE 0x68
+  기기 FEEDBACK_DECISION 0x69 ──▶ DeviceTunnelHandler → ShareFeedbackService(NEW → ACCEPTED·DISMISSED) · HELLO 뒤 받기 전 것 다시 알림
+  주인 API /api/v1/device-share-feedback/** ──▶ ShareFeedbackController → ShareFeedbackService (PAT 면 NEW·DISMISSED 404)
+                     → 상태가 바뀌면 ShareSessionRegistry.notifyWatchers → 남긴 사람 뷰어 feedback
+  보존: ShareFeedbackService 매일 04:23 — 끝나고 14일 지난 링크의 피드백 삭제(이미지·노트 CASCADE)
+```
+
+- 공유 오리진 판별은 `ShareHost`(`<26자 base32>.<base-domain>`) 한 곳이다. 필터·뷰어 인터셉터가 같은 판별을 쓴다.
+- CLI 쪽 화면 출처는 둘이다. 터널·승인·재연결은 `TunnelSession`(tunnel.js)이 같이 쓴다.
+  - `share web`: 임시 프로필 Chrome ── CDP(screencast, Input.*) ── `ShareSession`(session.js)
+  - `share android`: 에뮬레이터 ── adb forward(영상·제어 소켓) ── 사용자 scrcpy 서버 ── `AndroidShareSession`(android/session.js). 1초마다 `dumpsys activity` 로 맨 앞 앱을 보고 앱 밖이면 `am start` 로 되돌린다
+  - `share ios`: 시뮬레이터 ── 사용자 AXe(`stream-video` JPEG, 명령마다 `tap`·`draw`·`type`·`key`) ── `IosShareSession`(ios/session.js). 2초마다 `describe-ui` 루트 pid 를 보고 다르면 `simctl launch` 로 되돌린다. 화면은 1단계 JPEG 경로
+- 짚기(PIN_PROBE)에 답하는 쪽은 세 세션의 `resolvePin` 이다. 웹 `pin-web.js`(CDP `Runtime.evaluate`·뷰포트 PNG), Android `android/pin.js`(`uiautomator dump`·`screencap`·`dumpsys`), iOS `ios/pin.js`(`describe-ui` 는 입력과 같은 줄, `axe screenshot` 은 그 옆). 소스 후보는 셋 다 `source-hints.js` 가 기기의 프로젝트 폴더에서 찾는다
+- 세션은 메모리에만 있다. 서버를 여러 대로 늘리면 링크 → 서버 위치가 필요하다.
+- 기존 서버 프리뷰(`preview` 패키지, Docker 컨테이너)와는 코드·경로를 공유하지 않는다. 화면·문서에서 "서버 프리뷰 / 내 기기 프리뷰" 로 나눠 부른다.

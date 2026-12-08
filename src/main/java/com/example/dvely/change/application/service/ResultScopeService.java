@@ -1,5 +1,6 @@
 package com.example.dvely.change.application.service;
 
+import com.example.dvely.agent.application.service.AgentCommitMessage;
 import com.example.dvely.agent.application.service.ServerPreviewBranch;
 import com.example.dvely.approval.domain.model.Approval;
 import com.example.dvely.approval.domain.repository.ApprovalRepository;
@@ -63,6 +64,9 @@ public class ResultScopeService {
     static final int COMMIT_LOOKUP_LIMIT = 30;
 
     private static final Pattern TASK_IN_MESSAGE = Pattern.compile("Qeploy Agent task (\\S+)");
+    /** 계획 요약을 제목으로 쓰는 커밋(#599)은 태스크 id 를 마지막 줄 트레일러에만 둔다. */
+    private static final Pattern TASK_TRAILER = Pattern.compile(
+            "(?m)^" + AgentCommitMessage.TASK_TRAILER + ":[ \\t]*(\\S+)[ \\t]*$");
 
     static final String UNAVAILABLE_NOTICE = "반영 범위를 불러오지 못했습니다. 지금 승인하면 이번 작업 외의 변경이 함께 "
             + "반영되는지 확인하지 못한 채 반영됩니다. 다시 불러오기를 권합니다.";
@@ -222,7 +226,16 @@ public class ResultScopeService {
         }
     }
 
+    /** 트레일러가 있으면 마지막 것을, 없으면 예전 제목({@code Qeploy Agent task <id>})의 id 를 쓴다. */
     static String taskIdOf(String message) {
+        Matcher trailer = TASK_TRAILER.matcher(message);
+        String last = null;
+        while (trailer.find()) {
+            last = trailer.group(1);
+        }
+        if (last != null) {
+            return last;
+        }
         Matcher matcher = TASK_IN_MESSAGE.matcher(message);
         return matcher.find() ? matcher.group(1) : null;
     }

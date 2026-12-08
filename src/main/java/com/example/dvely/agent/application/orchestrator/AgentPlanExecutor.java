@@ -8,10 +8,12 @@ import com.example.dvely.agent.application.dto.AgentTask;
 import com.example.dvely.agent.application.exception.AgentInputRequiredException;
 import com.example.dvely.agent.application.exception.AgentTokenBudgetExceededException;
 import com.example.dvely.agent.application.exception.CodeAgentExecutionException;
+import com.example.dvely.agent.application.logging.AgentLogText;
 import com.example.dvely.agent.application.service.BuildFailureRecoveryService;
 import com.example.dvely.agent.application.service.ChatAgentService;
 import com.example.dvely.agent.application.service.CodeAgentService;
 import com.example.dvely.agent.application.service.CodeAgentService.CodeResult;
+import com.example.dvely.agent.infrastructure.git.ServerGitPublisher.Inspection;
 import com.example.dvely.agent.application.service.DeployAgentService;
 import com.example.dvely.agent.application.service.DomainBindAgentService;
 import com.example.dvely.agent.application.service.InfraOpsAgentService;
@@ -122,14 +124,15 @@ public class AgentPlanExecutor {
                     if (result.summary() != null)    summary    = result.summary();
                     taskStore.updateProgress(taskId, previewUrl, summary);
                     if (step.agentType() == AgentType.CODE) {
-                        changeService.record(taskId, summary);
+                        // #623: record 가 만든 서버 측 검사(원격 fetch·작업 트리 tar)를 게이트가 다시 쓴다.
+                        Inspection recorded = changeService.record(taskId, summary);
                         // Track Z (#56): the gate owns markStepCompleted for the CODE step it
                         // fires on (see ResultApprovalGate javadoc for why — push must succeed
                         // before the step is considered "done" so a push failure leaves the CODE
                         // step retryable). When it does not fire (policy OFF, unbound project, or
                         // not the plan's last CODE step) it makes no writes at all, and the normal
                         // markStepCompleted below runs exactly as it did before this feature.
-                        if (resultApprovalGate.requestIfRequired(plan, i, taskId, userId, plan.projectId())) {
+                        if (resultApprovalGate.requestIfRequired(plan, i, taskId, userId, plan.projectId(), recorded)) {
                             log.info("=== AgentPlan 결과 승인 대기: taskId={} ===", taskId);
                             return;
                         }
@@ -240,8 +243,9 @@ public class AgentPlanExecutor {
             );
             log.warn("=== AgentPlan 반영 중단(원격 preview 가 작업 중 바뀜): taskId={} ===", taskId);
         } catch (UserLimitExceededException exception) {
-            // 사용자별 프리뷰 상한(#509)에 걸려 CODE 스텝이 컨테이너를 못 띄운 것 — 바로 위와 같은 정상 거부다. 메시지에
-            // 상한과 다음 행동이 들어 있으므로 접두 없이 그대로 남기고, ERROR 가 아니라 WARN 으로 둔다.
+            // 동시 실행 상한에 걸려 CODE 스텝이 컨테이너를 못 띄운 것 — 사용자별 프리뷰(#509), 서버 전체 프리뷰·코딩
+            // 에이전트(#624). 바로 위와 같은 정상 거부다. 메시지에 다음 행동이 들어 있으므로 접두 없이 그대로 남기고, ERROR 가
+            // 아니라 WARN 으로 둔다.
             if (taskStore.isCancelled(taskId)) {
                 return;
             }
@@ -253,7 +257,7 @@ public class AgentPlanExecutor {
                     ChatMessageKind.TASK_FAILED,
                     taskId
             );
-            log.warn("=== AgentPlan 중단(사용자별 상한): taskId={} code={} ===", taskId, exception.errorCode().getCode());
+            log.warn("=== AgentPlan 중단(동시 실행 상한): taskId={} code={} ===", taskId, exception.errorCode().getCode());
         } catch (Exception e) {
             if (taskStore.isCancelled(taskId)) {
                 log.info("=== AgentPlan 취소됨: taskId={} ===", taskId);
@@ -394,7 +398,7 @@ public class AgentPlanExecutor {
                                   Long projectId,
                                   String taskId) {
         log.info("[CODE 에이전트] 코드 작업 시작 | userId={} provider={} projectId={}", userId, aiProvider, projectId);
-        log.info("  instruction : {}", step.parameters().getOrDefault("instruction", ""));
+        log.info("  instruction : {}", AgentLogText.instruction(step.parameters().getOrDefault("instruction", "")));
         log.info("  targetFile  : {}", step.parameters().getOrDefault("targetFile", ""));
         return codeAgentService.execute(step, aiProvider, userId, projectId, taskId, modelOptions);
     }
@@ -402,7 +406,7 @@ public class AgentPlanExecutor {
     private CodeResult handleDeploy(AgentStep step, Long userId, String taskId, Long projectId) {
         log.info("[DEPLOY 에이전트] 배포 시작 | userId={} projectId={} hostingType={}",
                 userId, projectId, step.parameters().getOrDefault("hostingType", "(프로젝트 설정 유지)"));
-        log.info("  instruction : {}", step.parameters().getOrDefault("instruction", ""));
+        log.info("  instruction : {}", AgentLogText.instruction(step.parameters().getOrDefault("instruction", "")));
         log.info("  repoName    : {}", step.parameters().getOrDefault("repoName", ""));
         return deployAgentService.execute(step, userId, taskId, projectId);
     }
@@ -410,14 +414,14 @@ public class AgentPlanExecutor {
     private CodeResult handleDomainBind(AgentStep step, Long userId, String taskId, Long projectId) {
         log.info("[DOMAIN_BIND 에이전트] 도메인 연결 요청 수신 | userId={} projectId={}", userId, projectId);
         log.info("  domain      : {}", step.parameters().getOrDefault("domain", ""));
-        log.info("  instruction : {}", step.parameters().getOrDefault("instruction", ""));
+        log.info("  instruction : {}", AgentLogText.instruction(step.parameters().getOrDefault("instruction", "")));
         return domainBindAgentService.execute(step, userId, taskId, projectId);
     }
 
     private CodeResult handleInfraOperate(AgentStep step, Long userId, String taskId, Long projectId) {
         log.info("[INFRA_OPERATE 에이전트] 인프라 운영 요청 수신 | userId={} projectId={}", userId, projectId);
         log.info("  operation   : {}", step.parameters().getOrDefault("operation", ""));
-        log.info("  instruction : {}", step.parameters().getOrDefault("instruction", ""));
+        log.info("  instruction : {}", AgentLogText.instruction(step.parameters().getOrDefault("instruction", "")));
         return infraOpsAgentService.execute(step, userId, taskId, projectId);
     }
 
@@ -441,7 +445,7 @@ public class AgentPlanExecutor {
 
     private CodeResult handleChat(AgentStep step, com.example.dvely.agent.domain.value.AiProvider aiProvider, AiModelOptions modelOptions, String taskId) {
         log.info("[CHAT 에이전트] 대화 요청 수신 | provider={} taskId={}", aiProvider, taskId);
-        log.info("  instruction : {}", step.parameters().getOrDefault("instruction", ""));
+        log.info("  instruction : {}", AgentLogText.instruction(step.parameters().getOrDefault("instruction", "")));
         return chatAgentService.execute(step, aiProvider, taskId, modelOptions);
     }
 }

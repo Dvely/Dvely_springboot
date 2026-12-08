@@ -33,6 +33,13 @@ server:
     # 클라이언트는 연결 직후 요청을 보내므로 20s 로 줄여도 여유가 있고, 장애 시 스레드가 더 빨리 돈다.
     connection-timeout: 20s
 
+  # #652 — Tomcat WebSocket 의 기본 메시지 버퍼(8KiB)로는 공유 화면 한 장(JPEG, 최대 2MiB)을 받지 못하고 1009 로
+  # 끊긴다. 컨테이너 전역 빈(ServletServerContainerFactoryBean)은 목 서블릿 테스트 기동을 깨뜨려서 컨텍스트 파라미터로 둔다.
+  servlet:
+    context-parameters:
+      org.apache.tomcat.websocket.binaryBufferSize: 3145728
+      org.apache.tomcat.websocket.textBufferSize: 65536
+
 spring:
   profiles:
     active: local
@@ -90,12 +97,20 @@ spring:
   # executor 정리(AsyncConfig)는 시작도 못 해보고 SIGKILL 을 맞는다.
   #
   # 그리고 이 앱은 SSE 를 상시로 열어 둔다(에이전트 진행 스트림 5분, 프리뷰 게이트웨이 프록시는
-  # 끝이 없다). 그 스트림은 어차피 유예 안에 끝나지 않으므로, 값이 크면 "스트림이 열려 있는 한
+  # 아래 spring.mvc.async.request-timeout). 그 스트림은 어차피 유예 안에 끝나지 않으므로, 값이 크면 "스트림이 열려 있는 한
   # 매번 그 시간을 통째로 소진"하는 결과가 된다 — 배포마다 그만큼 느려질 뿐 얻는 게 없다.
   # 평범한 REST 요청은 문서상 p95 가 1.5s 안쪽이라 10s 면 드레인에 충분하고, EventSource 는
   # 끊겨도 알아서 재연결한다.
   lifecycle:
     timeout-per-shutdown-phase: 10s
+
+  # #624 — MVC 비동기 요청의 기본 타임아웃. 지금 이 값을 쓰는 것은 프리뷰 SSE 프록시(StreamingResponseBody)뿐이다
+  # (에이전트 진행 스트림은 SseEmitter 에 5분을 직접 준다). 비워 두면 톰캣 기본 30초가 걸려 프리뷰의 EventSource 가
+  # 30초마다 끊기고 다시 붙었다(실측 30.6초). 타임아웃은 정상 종료라 EventSource 가 알아서 재연결한다. 값은 "클라이언트가
+  # 떠났는데 업스트림이 조용해 알아채지 못한 스트림"이 자리를 쥐는 최대 시간이기도 하다.
+  mvc:
+    async:
+      request-timeout: ${QEPLOY_PREVIEW_EVENT_STREAM_TIMEOUT:5m}
 
   task:
     scheduling:
@@ -183,6 +198,10 @@ qeploy:
     allowed-origin-patterns: ${QEPLOY_CORS_ALLOWED_ORIGIN_PATTERNS:}
   preview:
     gateway-base-url: ${QEPLOY_PREVIEW_GATEWAY_BASE_URL:http://localhost:8080}
+    # #624 — 동시에 열려 있는 프리뷰 SSE 프록시 스트림 상한. 넘으면 업스트림에 연결하지 않고 503.
+    # 아래 qeploy.web.async.max-concurrent(MVC 비동기 실행기 상한)보다 작아야 한다(기동 때 확인한다).
+    event-stream:
+      max-concurrent: ${QEPLOY_PREVIEW_EVENT_STREAM_MAX_CONCURRENT:100}
     # 프리뷰 문서를 iframe 으로 띄울 수 있는 오리진. 기본값은 FE 와 게이트웨이가 같은 오리진이라는
     # 전제이고, 그렇지 않은 환경(dev 처럼 FE 가 로컬에서 뜨는 경우)만 여기에 오리진을 더한다.
     # sandbox 지시어는 이 값과 무관하게 항상 붙으므로 부모 토큰 탈취 차단은 그대로 유지된다.
@@ -441,10 +460,46 @@ qeploy:
   # 오래 안 본 순서로 닫아 자리를 만들고, 그래도 없을 때만 거절한다.
   #
   # 0 이하는 기동을 멈춘다(상한 없음으로 읽지 않는다). 끄려면 큰 값을 넣는다.
+  # #624 — MVC 비동기 처리(지금은 프리뷰 SSE 프록시뿐)를 도는 가상 스레드 실행기의 동시 상한(MvcAsyncConfig).
+  # 넘치면 거절한다. 프리뷰 SSE 는 자기 상한(qeploy.preview.event-stream.max-concurrent)으로 먼저 거른다.
+  web:
+    async:
+      max-concurrent: ${QEPLOY_WEB_ASYNC_MAX_CONCURRENT:200}
+
   limits:
     per-user:
       max-active-runs: ${QEPLOY_LIMITS_PER_USER_MAX_ACTIVE_RUNS:2}
       max-live-previews: ${QEPLOY_LIMITS_PER_USER_MAX_LIVE_PREVIEWS:3}
+    # #624 — 서버 전체 동시 실행 상한. 사용자별 상한만으로는 사용자 수에 비례해 컨테이너가 늘어 서버 사양을 정할 수 없다.
+    # 넘으면 429(PREVIEW_CAPACITY_EXCEEDED). 에이전트 작업 중이면 작업이 FAILED 로 닫히고 같은 문장이 대화에 남는다.
+    #
+    # max-live-previews 는 모든 사용자의 ACTIVE·PROVISIONING 프리뷰 세션 수다. 자리가 없으면 끝난(DONE·CANCELLED)
+    # 작업의 프리뷰를 사용자와 상관없이 오래 안 본 순서로 닫아 자리를 만들고, 그래도 없을 때만 거절한다.
+    # max-coding-agent-containers 는 동시에 도는 코딩 에이전트(CLAUDE_CODE·CODEX) 실행 수다(이 서버 프로세스 기준).
+    # 코딩 에이전트는 에이전트 작업 안에서만 돌아 HTTP 429 가 아니라 작업 실패(CODING_AGENT_CAPACITY_EXCEEDED)로 드러난다.
+    #
+    # 기본값은 #614 의 잠정 사양(RAM 8 GiB)에 맞췄다. 메모리 상한 기준 프리뷰 4 × 1 GiB(JAVA_FULLSTACK 2 GiB) +
+    # 코딩 에이전트 2 × 2 GiB 다. 코딩 에이전트는 그 작업의 프리뷰 컨테이너와 함께 돈다. 상한은 실제 사용량이 아니라
+    # 천장이라 합이 RAM 을 넘어도 바로 터지지는 않지만, 서버를 바꾸면 이 두 값을 같이 본다.
+    global:
+      max-live-previews: ${QEPLOY_LIMITS_GLOBAL_MAX_LIVE_PREVIEWS:4}
+      max-coding-agent-containers: ${QEPLOY_LIMITS_GLOBAL_MAX_CODING_AGENT_CONTAINERS:2}
+  # #652 — 내 기기 프리뷰 공유. 링크마다 <토큰>.<base-domain> 오리진에서 뷰어를 내보내고, 기기는 API 로 터널을 연다.
+  # 로컬은 *.share.localhost(브라우저가 루프백으로 푼다), 운영은 share.qeploy.com + https + api-public-url 을 env 로 준다.
+  # api-public-url 을 비우면 요청 주소로 터널 주소를 만든다 — nginx 뒤에서는 스킴이 http 로 보이므로 운영에서는 반드시 넣는다.
+  device-share:
+    base-domain: ${QEPLOY_DEVICE_SHARE_BASE_DOMAIN:share.localhost}
+    public-scheme: ${QEPLOY_DEVICE_SHARE_PUBLIC_SCHEME:http}
+    public-port: ${QEPLOY_DEVICE_SHARE_PUBLIC_PORT:8080}
+    api-public-url: ${QEPLOY_DEVICE_SHARE_API_PUBLIC_URL:}
+    default-ttl-minutes: 60
+    max-ttl-minutes: 1440
+    max-active-per-user: 5
+    max-tunnels: 50
+    max-viewers-per-share: 20
+    max-frame-bytes: 2097152
+    max-inputs-per-second: 120
+    control-ttl-seconds: 600
 
 # Cloudflare DNS - managed subdomain automation
 cloudflare:

@@ -104,8 +104,8 @@ class AgentOrchestratorTest {
         verify(taskStore).markWaitingApproval(
                 submission.taskId(),
                 "작업 계획을 만들었습니다. 승인 후 실행합니다.\n"
-                        + "- [101] CHANGE: FAQ를 추가한다\n"
-                        + "- [102] DEPLOYMENT: 최신 버전을 배포한다"
+                        + "- 변경 사항 승인: FAQ를 추가한다\n"
+                        + "- 배포 승인: 최신 버전을 배포한다"
         );
         // 채팅에는 지시문을 담지 않는다. 바로 아래 붙는 승인 카드가 같은 summary 를 그리므로
         // 여기까지 실으면 같은 내용이 두 번 보인다. 태스크 summary(위 markWaitingApproval)는
@@ -1422,6 +1422,33 @@ class AgentOrchestratorTest {
         // 승인 카드는 닫는다 — 누르면 실패하는 버튼을 남기지 않는 것이 #380 의 본래 목적이다.
         assertThat(f.approval().getStatus()).isEqualTo(ApprovalStatus.CANCELLED);
         verify(f.approvalRepository()).save(f.approval());
+    }
+
+    @Test
+    void 다음_작업이_프리뷰를_이어_받으면_저장소_연결_대기는_그대로_말하고_마친다() {
+        // 저장소 없는 프로젝트의 후속 작업이 프리뷰를 이어 받았다(#721). 프리뷰는 사라지지 않았으므로
+        // "결정이 없어 정리되었다" 가 아니라 이어 받았다고 말한다
+        BindingSweepFixture f = bindingSweepFixture(
+                ApprovalType.REPOSITORY_BINDING, TaskStatus.WAITING_RESULT_APPROVAL);
+
+        boolean handled = f.orchestrator().finishApprovalTaskHandedOver("task-1");
+
+        assertThat(handled).isTrue();
+        verify(f.taskStore(), never()).cancel("task-1", 1L);
+        verify(f.taskStore()).resumeAfterResultDecline(eq("task-1"), anyString());
+        ArgumentCaptor<String> message = ArgumentCaptor.forClass(String.class);
+        verify(f.messageService()).appendAssistant(
+                eq(21L), message.capture(), eq(ChatMessageKind.TASK_CLOSED), eq("task-1"));
+        assertThat(message.getValue()).contains("이어 받았습니다").doesNotContain("결정이 없어");
+    }
+
+    @Test
+    void 결과_승인_대기는_이어_받기로_마치지_않는다() {
+        BindingSweepFixture f = bindingSweepFixture(
+                ApprovalType.RESULT, TaskStatus.WAITING_RESULT_APPROVAL);
+
+        assertThat(f.orchestrator().finishApprovalTaskHandedOver("task-1")).isFalse();
+        verify(f.taskStore(), never()).resumeAfterResultDecline(anyString(), anyString());
     }
 
     @Test

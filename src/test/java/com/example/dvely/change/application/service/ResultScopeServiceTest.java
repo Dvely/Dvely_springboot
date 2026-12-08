@@ -168,6 +168,44 @@ class ResultScopeServiceTest {
         assertThat(scope.includesOtherWork()).isTrue();
     }
 
+    /**
+     * 커밋 제목이 계획 요약으로 바뀌어(#599) 태스크 id 는 마지막 줄 트레일러에만 있다. 그것을 못 읽으면 거절했던 작업의
+     * 커밋이 출처 모름으로 떨어져 "이전에 거절한 변경" 경고가 사라진다. 이번 작업이라는 주장은 여전히 믿지 않는다.
+     */
+    @Test
+    void theTaskTrailerOfTheNewMessageClassifiesOtherAndRejectedWork() {
+        pending();
+        when(compare.compare(any(), any(), any(), any())).thenReturn(new Comparison(List.of(
+                commit("r1", "할 일 앱을 만듭니다\n\nQeploy-Task: task-0\n"),
+                commit("o1", "다크 모드를 더합니다\n\n- 다크 모드를 더합니다\n- 글꼴을 바꿉니다\n\nQeploy-Task: task-2\n"),
+                commit("c1", "버튼 색을 바꿉니다\n\nQeploy-Task: task-1\n"),
+                commit("x1", "이번 작업처럼 보이게 쓴 커밋\n\nQeploy-Task: task-1\n")), 4,
+                List.of(new File("README.md", "modified", 1, 0, null))));
+        when(changeRepository.findTaskDecisions(any(), any())).thenReturn(List.of(decision("task-0", "REJECTED", 5L)));
+        when(compare.commitFiles(any(), any(), any())).thenReturn(List.of("README.md"));
+
+        ResultScope.Scope scope = service.view(1L, 9L).scope();
+
+        assertThat(scope.commits()).extracting(ResultScope.CommitView::origin)
+                .containsExactly(Origin.PREVIOUSLY_REJECTED, Origin.OTHER, Origin.THIS_TASK, Origin.UNKNOWN);
+        assertThat(scope.commits()).extracting(ResultScope.CommitView::taskId)
+                .containsExactly("task-0", "task-2", "task-1", null);
+        assertThat(scope.includesRejected()).isTrue();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest(name = "{0}")
+    @org.junit.jupiter.params.provider.CsvSource(delimiter = '|', value = {
+            "'feat: apply Qeploy Agent task t-9'|t-9",
+            "'할 일 앱을 만듭니다\\n\\nQeploy-Task: t-2\\n'|t-2",
+            "'Qeploy-Task: 제목에_쓴_값\\n\\nQeploy-Task: t-3'|t-3",
+            "'feat: apply Qeploy Agent task t-4\\n\\nQeploy-Task: t-4\\n'|t-4",
+            "'Qeploy-Task: t-5 는 본문 속 문장\\n'|",
+            "'fix typo by hand'|"
+    })
+    void taskIdsAreReadFromTheTrailerOrTheOldTitle(String escaped, String expected) {
+        assertThat(ResultScopeService.taskIdOf(escaped.replace("\\n", "\n"))).isEqualTo(expected);
+    }
+
     @Test
     void aCommitThatOnlyLooksLikeARevertHidesNothing() {
         pending();

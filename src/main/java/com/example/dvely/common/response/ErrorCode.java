@@ -55,7 +55,30 @@ public enum ErrorCode {
     // 사용자별 동시 실행 상한(#509). 요청은 정상이지만 지금은 받을 수 없다 — 진행 중인 작업이 끝나거나
     // 열린 프리뷰를 닫으면 다시 받는다. 메시지에 상한과 다음 행동이 들어 있으므로 그대로 보여 주면 된다.
     ACTIVE_RUN_LIMIT_EXCEEDED(429, "ACTIVE_RUN_LIMIT_EXCEEDED", "진행 중인 작업이 너무 많습니다"),
-    PREVIEW_LIMIT_EXCEEDED(429, "PREVIEW_LIMIT_EXCEEDED", "열린 프리뷰가 너무 많습니다");
+    PREVIEW_LIMIT_EXCEEDED(429, "PREVIEW_LIMIT_EXCEEDED", "열린 프리뷰가 너무 많습니다"),
+
+    // 회원 탈퇴(#613). 사용자 AWS 계정에 아직 살아 있는 자원이 있어 탈퇴하지 않았다(아무것도 지우지 않았다). 응답 data 에
+    // 남은 자원 목록이 실린다 — 그것을 정리한 뒤 다시 요청하면 된다.
+    WITHDRAWAL_BLOCKED(409, "WITHDRAWAL_BLOCKED", "정리하지 않은 AWS 자원이 남아 있어 탈퇴할 수 없습니다"),
+
+    // 서버 전체 동시 실행 상한(#624). 사용자별 상한(위 *_LIMIT_EXCEEDED)과 코드를 나눈다 — 이쪽은 그 사용자가 아무것도
+    // 띄우지 않았어도 걸리므로 "쓰지 않는 프리뷰를 닫으라" 는 안내가 맞지 않는다.
+    PREVIEW_CAPACITY_EXCEEDED(429, "PREVIEW_CAPACITY_EXCEEDED", "서버의 프리뷰 자리가 모두 찼습니다"),
+    CODING_AGENT_CAPACITY_EXCEEDED(429, "CODING_AGENT_CAPACITY_EXCEEDED", "서버의 코딩 에이전트 자리가 모두 찼습니다"),
+
+    // 내 기기 프리뷰 공유(#652). 사용자당 살아 있는 링크 수, 서버 전체 연결 터널 수, 링크당 보는 사람 수 상한이다.
+    DEVICE_SHARE_LIMIT_EXCEEDED(429, "DEVICE_SHARE_LIMIT_EXCEEDED", "공유를 더 열 수 없습니다"),
+
+    // 프리뷰 닫기(#650). 진행 중이거나 결정을 기다리는 작업이 쓰는 프리뷰라 닫지 않았다(아무것도 닫지 않았다). 응답
+    // data.blocked 에 막은 세션과 작업 상태가 실린다. 메시지에 다음 행동(결과 승인 결정, 작업 취소)이 들어 있다.
+    PREVIEW_IN_USE(409, "PREVIEW_IN_USE", "진행 중이거나 결정을 기다리는 작업이 쓰는 프리뷰라 닫을 수 없습니다"),
+
+    // 프로젝트 삭제(#595). 이 프로젝트로 만든 서버·DB 가 사용자 AWS 에 살아 있거나 배포가 진행 중이라 지우지 않았다(GitHub
+    // 저장소도 그대로다). 응답 data 에 남은 자원 목록이 실린다 — 탈퇴(WITHDRAWAL_BLOCKED)와 같은 모양이다.
+    PROJECT_DELETION_BLOCKED(409, "PROJECT_DELETION_BLOCKED", "정리하지 않은 AWS 자원이 남아 있어 프로젝트를 삭제할 수 없습니다"),
+
+    // 짚기 피드백(#681). 설계 §14.2 에 없는 상태 변경이거나 그 사이 다른 요청이 먼저 바꿨다
+    DEVICE_SHARE_FEEDBACK_INVALID_TRANSITION(409, "DEVICE_SHARE_FEEDBACK_INVALID_TRANSITION", "지금 상태에서는 그렇게 바꿀 수 없습니다");
 
     private final int status;
     private final String code;

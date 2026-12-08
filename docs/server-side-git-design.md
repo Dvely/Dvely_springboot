@@ -91,6 +91,7 @@
 
 - base 커밋을 부모로 스냅샷 트리 커밋 1개를 만든다.
   - 메시지는 지금과 같다(`feat: apply Qeploy Agent task <taskId>`).
+    - 2026-11-18 #599 로 바뀌었다: 계획의 CODE 스텝 사용자 요약을 제목으로 쓰고 마지막 줄에 `Qeploy-Task: <taskId>` 트레일러를 둔다(`AgentCommitMessage`). 요약이 없으면 위 문구에 같은 트레일러를 붙인다. 컨테이너 경로도 같은 메시지를 쓴다.
   - 작성자는 `Qeploy Agent <agent@qeploy.com>` 이다.
   - 트리가 base 와 같으면 커밋하지 않는다(지금의 `diff --cached --quiet` 와 같은 동작).
 - `refs/heads/preview` 로 fast-forward push 한다. 거부되면(그 사이 preview 가 움직임) base 를 다시 받아 한 번 재시도하고, 그래도 거부되면 실패한다.

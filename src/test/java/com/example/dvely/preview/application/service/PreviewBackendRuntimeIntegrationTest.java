@@ -121,6 +121,17 @@ class PreviewBackendRuntimeIntegrationTest {
                 "{\"scripts\":{\"start\":\"node server.js\"},\"dependencies\":{\"express\":\"^4\"}}");
         assertThat(detector.detect(containerId)).isEqualTo(PreviewRuntimeType.NODE_SERVER);
 
+        // 프레임워크 없이 node:http + mysql2 로 쓴 서버도 NODE_SERVER (#733)
+        writeFile(APP_DIR + "/package.json",
+                "{\"scripts\":{\"build\":\"vite build\",\"start\":\"NODE_ENV=production node server.js\"},"
+                        + "\"dependencies\":{\"mysql2\":\"^3\"},\"devDependencies\":{\"vite\":\"^5\"}}");
+        assertThat(detector.detect(containerId)).isEqualTo(PreviewRuntimeType.NODE_SERVER);
+
+        // 정적 SPA(start 가 vite)는 STATIC
+        writeFile(APP_DIR + "/package.json",
+                "{\"scripts\":{\"start\":\"vite\",\"build\":\"vite build\"},\"devDependencies\":{\"vite\":\"^5\"}}");
+        assertThat(detector.detect(containerId)).isEqualTo(PreviewRuntimeType.STATIC);
+
         // 아무것도 없으면 STATIC
         dockerService.exec(containerId, "rm -f " + APP_DIR + "/package.json");
         assertThat(detector.detect(containerId)).isEqualTo(PreviewRuntimeType.STATIC);

@@ -51,6 +51,24 @@ class ServerGitPublisherTest {
         assertThat(remote.files("preview")).containsEntry("README.md", "v2").containsEntry("a.txt", "a");
     }
 
+    /** 계획 요약 제목·본문·트레일러로 된 메시지(#599)가 그대로 남고, 작성자는 여전히 에이전트다. */
+    @Test
+    void aMultiLineMessageIsCommittedVerbatimByTheAgent() throws Exception {
+        remote.commit("preview", Map.of("README.md", "v1"));
+        String message = "할 일 앱을 만듭니다\n\n- 할 일 앱을 만듭니다\n- 다크 모드를 더합니다\n\nQeploy-Task: t-1\n";
+        byte[] tar = new TarBuilder().file("README.md", "v2").bytes();
+
+        publisher.publish(new Request(remote.url(), null, "preview", List.of("preview", "main"),
+                () -> new java.io.ByteArrayInputStream(tar), message), Optional.empty(), true, Set.of());
+
+        RevCommit tip = remote.tip("preview");
+        assertThat(tip.getFullMessage()).isEqualTo(message);
+        assertThat(tip.getShortMessage()).isEqualTo("할 일 앱을 만듭니다");
+        assertThat(tip.getFooterLines("Qeploy-Task")).containsExactly("t-1");
+        assertThat(tip.getAuthorIdent().getName()).isEqualTo("Qeploy Agent");
+        assertThat(tip.getAuthorIdent().getEmailAddress()).isEqualTo("agent@qeploy.com");
+    }
+
     @Test
     void nothingIsPushedWhenTheTreeIsUnchanged() throws Exception {
         RevCommit base = remote.commit("preview", Map.of("README.md", "v1"));

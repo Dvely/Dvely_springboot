@@ -1,10 +1,13 @@
 package com.example.dvely.preview.application.service;
 
 import com.example.dvely.agent.application.dto.AgentTask;
+import com.example.dvely.agent.application.dto.TaskStatus;
 import com.example.dvely.agent.infrastructure.docker.DockerContainerService;
 import com.example.dvely.agent.infrastructure.store.TaskStore;
 import com.example.dvely.common.exception.NotFoundException;
 import com.example.dvely.preview.application.port.out.DeadPreviewSessionReclaimer;
+import com.example.dvely.preview.application.result.BulkPreviewCloseResult;
+import com.example.dvely.preview.application.result.InUsePreview;
 import com.example.dvely.preview.application.result.PreviewAccessGrant;
 import com.example.dvely.preview.application.result.PreviewSessionInfo;
 import com.example.dvely.preview.domain.value.PreviewSessionStatus;
@@ -16,6 +19,7 @@ import com.example.dvely.preview.infrastructure.security.PreviewAccessCookies;
 import com.example.dvely.agent.infrastructure.docker.ContainerRole;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -49,6 +53,51 @@ public class PreviewSessionService implements DeadPreviewSessionReclaimer {
     // 필드 주입(null-safe). 단위 테스트는 Spring 없이 생성자로 만드므로 null 이면 도달 게이트를 건너뛴다.
     @Autowired(required = false)
     private PreviewReadinessProbe readinessProbe;
+
+    /**
+     * 같은 프로젝트에 살아 있는 프리뷰가 있으면 이 작업이 이어 받는다 — 저장소 없는 프로젝트의 후속 요청용.
+     *
+     * <p>저장소가 없으면 앞 작업이 만든 앱은 그 프리뷰 컨테이너 안에만 있다. 작업마다 새 빈 컨테이너를 만들면
+     * "이 버튼만 크게" 같은 후속 요청이 빈 작업 공간에서 시작해, 에이전트가 고칠 앱이 없다(2026-11-26 로컬 실측에서는
+     * 세션 행을 손으로 옮겨 이었다). 저장소가 있는 프로젝트는 부르지 않는다 — 그쪽은 저장소에서 받아 온다.</p>
+     *
+     * <p>앞 작업이 아직 돌고 있으면 이어 받지 않는다(그 작업이 쓰는 중이다). 끝났거나 사람의 결정(저장소 연결 등)을
+     * 기다리는 중이면 이어 받는다 — 그 결정은 이제 이 작업의 결과(앞 작업물 + 이번 변경)로 다시 묻게 된다.</p>
+     *
+     * @return 이어 받았으면 true
+     */
+    @Transactional
+    public boolean adoptProjectPreview(String taskId) {
+        AgentTask task = taskStore.get(taskId);
+        if (task == null || task.projectId() == null) {
+            return false;
+        }
+        if (repository.findByTaskIdAndStatus(taskId, PreviewSessionStatus.ACTIVE.name()).isPresent()) {
+            return false;
+        }
+        Optional<PreviewSessionEntity> latest = repository.findFirstByProjectIdAndOwnerUserIdAndStatusOrderByLastAccessedAtDesc(
+                task.projectId(), task.ownerUserId(), PreviewSessionStatus.ACTIVE.name());
+        if (latest.isEmpty() || !dockerService.isContainerRunning(latest.get().getContainerId())) {
+            return false;
+        }
+        PreviewSessionEntity session = latest.get();
+        String previous = session.getTaskId();
+        if (previous != null && !previous.equals(taskId)) {
+            AgentTask previousTask = taskStore.get(previous);
+            if (previousTask != null && !ADOPTABLE_AFTER.contains(previousTask.status())) {
+                return false;
+            }
+        }
+        session.rebindTask(taskId, task.conversationId());
+        touch(session); // 만료를 늘리며 저장한다
+        log.info("[PreviewSession] 같은 프로젝트의 프리뷰를 이어 받음: sessionId={} taskId={} 앞 작업={}",
+                session.getId(), taskId, previous);
+        return true;
+    }
+
+    /** 이 상태의 작업이 쓰던 프리뷰는 다음 작업이 이어 받아도 된다 */
+    private static final java.util.Set<TaskStatus> ADOPTABLE_AFTER = java.util.EnumSet.of(
+            TaskStatus.DONE, TaskStatus.WAITING_RESULT_APPROVAL, TaskStatus.CANCELLED, TaskStatus.FAILED);
 
     public PreviewSessionInfo acquire(String taskId) {
         AgentTask task = taskStore.get(taskId);
@@ -303,7 +352,8 @@ public class PreviewSessionService implements DeadPreviewSessionReclaimer {
      * <p>호스트 포트로 프록시하던 시절에 만들어진 행이 그렇다. 배포 순간에 열려 있던 프리뷰를
      * 끊지 않기 위한 것이고, 세션 수명이 짧아 곧 사라진다. 조회에 실패해도 예외를 올리지 않는다 —
      * 컨테이너가 이미 사라진 세션일 수 있고, 그 판정과 회수는 게이트웨이의 502 경로
-     * ({@link #reclaimUnreachable})가 이미 하고 있다. 여기서 던지면 회수 대신 500 이 나간다.</p>
+     * ({@link #reclaimUnreachable})와 {@code findCurrent} 의 컨테이너 생존 확인이 이미 하고 있다. 여기서 던지면
+     * 회수 대신 500 이 나간다.</p>
      */
     private void ensureContainerIp(PreviewSessionEntity session) {
         if (session.getContainerIp() != null && !session.getContainerIp().isBlank()) {
@@ -328,11 +378,22 @@ public class PreviewSessionService implements DeadPreviewSessionReclaimer {
      * <p>ACTIVE 가 아니면(다른 요청이 방금 회수했거나 만료) no-op — 동시 실패 요청이 여럿 들어와도 회수는
      * 사실상 1회다({@code expire} 가 상태를 바꾸고 {@code removeContainer} 는 멱등). 게이트웨이만 호출하므로
      * (host-affine) 이 판정은 항상 로컬 컨테이너에 대한 것이다.</p>
+     *
+     * <p>작업이 끝나지 않은(DONE·CANCELLED 가 아닌) 세션은 회수하지 않는다(#678). 규칙은 상한 회수와 같고
+     * {@link PreviewClosePolicy} 에 있다. 죽은 것은 앱 프로세스뿐이고 작업물은 컨테이너 안에 멀쩡하다. 예전에는 여기서
+     * 지웠다 — 앱을 죽인 변경이 결과 승인을 기다리면, 사용자가 확인하려고 프리뷰를 여는 순간 승인하거나 거절할 작업물이
+     * 사라졌다. 남겨 둔 세션은 502 를 계속 받고, 작업이 끝나면 다음 실패 때 회수된다.</p>
      */
     @Override
     public boolean reclaimUnreachable(String sessionId) {
         PreviewSessionEntity session = repository.findById(sessionId).orElse(null);
         if (session == null || !PreviewSessionStatus.ACTIVE.name().equals(session.getStatus())) {
+            return false;
+        }
+        Optional<TaskStatus> blocking = PreviewClosePolicy.blockingUnreachableReclaim(session, taskStore::get);
+        if (blocking.isPresent()) {
+            log.warn("[PreviewSession] 안쪽 앱 무응답이지만 작업이 쓰는 프리뷰라 회수하지 않음: sessionId={} projectId={} taskId={} taskStatus={}",
+                    session.getId(), session.getProjectId(), session.getTaskId(), blocking.get());
             return false;
         }
         log.warn("[PreviewSession] 안쪽 앱 무응답으로 회수(컨테이너는 살아있으나 서버 프로세스가 죽음): sessionId={} projectId={}",
@@ -341,23 +402,65 @@ public class PreviewSessionService implements DeadPreviewSessionReclaimer {
         return true;
     }
 
+    /**
+     * 주인이 프리뷰 하나를 닫는다. 없거나 남의 것이거나 이미 닫혔으면 {@code false}(404).
+     *
+     * <p>진행 중이거나 결정을 기다리는 작업의 프리뷰는 닫지 않고 {@link PreviewInUseException}(409 {@code PREVIEW_IN_USE})을
+     * 던진다(#650). 그 작업물은 컨테이너 안에만 있다. 준비 중(PROVISIONING)인 작업 세션도 같다. 준비 중인 프로젝트 프리뷰의
+     * 취소는 이 경로가 다루지 않는다(지금처럼 404).</p>
+     *
+     * <p>확인과 닫기 사이에 작업 상태가 바뀔 수 있다. 닫을 수 있는 상태에서 잠긴 상태로 가는 길은 실패한 작업의 재시도뿐이다
+     * (DONE·CANCELLED 는 끝난 상태다). 실패한 작업의 프리뷰는 원래 닫을 수 있으므로 이 창은 받아들인다 — 런 행을 잠근 채
+     * 컨테이너를 지우면 그 잠금이 수 초 걸린다.</p>
+     */
     public boolean closeOwned(String sessionId, Long ownerUserId) {
         PreviewSessionEntity session = repository.findByIdAndOwnerUserId(sessionId, ownerUserId)
                 .orElse(null);
-        if (session == null || !PreviewSessionStatus.ACTIVE.name().equals(session.getStatus())) {
+        if (session == null) {
+            return false;
+        }
+        boolean active = PreviewSessionStatus.ACTIVE.name().equals(session.getStatus());
+        boolean provisioning = PreviewSessionStatus.PROVISIONING.name().equals(session.getStatus());
+        if (!active && !provisioning) {
+            return false;
+        }
+        Optional<InUsePreview> inUse = PreviewClosePolicy.blockingOwnerClose(session, taskStore::get);
+        if (inUse.isPresent()) {
+            throw new PreviewInUseException(List.of(inUse.get()));
+        }
+        if (!active) {
             return false;
         }
         expire(session, PreviewSessionStatus.CLOSED);
         return true;
     }
 
-    public int closeAllOwned(Long ownerUserId) {
+    /**
+     * 주인의 열린 프리뷰를 모두 닫는다. 진행 중이거나 결정을 기다리는 작업의 프리뷰는 남긴다(#650).
+     *
+     * <p>닫은 것이 없고 남긴 것만 있으면 {@link PreviewInUseException} 을 던진다. 둘 다 없으면 닫은 수 0 으로 돌려준다
+     * (호출하는 쪽이 404 로 바꾼다).</p>
+     */
+    public BulkPreviewCloseResult closeAllOwned(Long ownerUserId) {
         List<PreviewSessionEntity> sessions = repository.findByOwnerUserIdAndStatus(
                 ownerUserId,
                 PreviewSessionStatus.ACTIVE.name()
         );
-        sessions.forEach(session -> expire(session, PreviewSessionStatus.CLOSED));
-        return sessions.size();
+        List<InUsePreview> kept = new ArrayList<>();
+        int closed = 0;
+        for (PreviewSessionEntity session : sessions) {
+            Optional<InUsePreview> inUse = PreviewClosePolicy.blockingOwnerClose(session, taskStore::get);
+            if (inUse.isPresent()) {
+                kept.add(inUse.get());
+                continue;
+            }
+            expire(session, PreviewSessionStatus.CLOSED);
+            closed++;
+        }
+        if (closed == 0 && !kept.isEmpty()) {
+            throw new PreviewInUseException(kept);
+        }
+        return new BulkPreviewCloseResult(closed, kept);
     }
 
     /**

@@ -3,7 +3,7 @@ import { commands } from './commands.js';
 import { terminalSafe } from './render.js';
 import { UsageError } from './confirm.js';
 
-export const VERSION = '0.1.3';
+export const VERSION = '0.2.0';
 
 /**
  * Exit codes are this CLI's real interface in CI, where nobody reads stderr until something breaks.
@@ -13,7 +13,26 @@ export const VERSION = '0.1.3';
 export const EXIT = { OK: 0, ERROR: 1, USAGE: 2, AUTH: 3 };
 
 /** Flags that take a value; everything else is a boolean switch. */
-const VALUED = new Set(['target-version', 'scope', 'api-url', 'expires-in-days']);
+const VALUED = new Set([
+  'target-version',
+  'scope',
+  'api-url',
+  'expires-in-days',
+  'viewport',
+  'ttl',
+  'app',
+  'serial',
+  'max-size',
+  'bit-rate',
+  'udid',
+  'scale',
+  'fps',
+  'project',
+  'status',
+  'limit',
+  'out',
+  'note',
+]);
 
 const camel = (name) => name.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
 
@@ -83,7 +102,7 @@ ${rows}
 공통 옵션:
   --json               응답을 그대로 JSON 으로 출력 (CI·스크립트용)
   --yes, -y            확인 없이 진행. 비대화형 환경에서는 필수
-  --api-url <url>      API 주소(/api/v1 없이). 기본값은 QEPLOY_API_URL → 로그인한 주소 → https://qeploy.com
+  --api-url <url>      API 주소(/api/v1 없이). 기본값은 QEPLOY_API_URL → 로그인한 주소 → https://api.qeploy.com
   --help, -h           이 도움말
   --version            버전
 
@@ -168,6 +187,11 @@ export async function run(argv, deps) {
     if (result.cancelled) {
       err(result.text);
       return EXIT.ERROR;
+    }
+    // A long-running command (`share`) prints as it goes — its links must be out before it ends —
+    // so printing a result again here would repeat them, or append a second JSON document.
+    if (result.printed) {
+      return result.exitCode ?? EXIT.OK;
     }
     out(flags.json ? JSON.stringify(result.data ?? null, null, 2) : terminalSafe(result.text));
     return EXIT.OK;

@@ -3,8 +3,10 @@ package com.example.dvely.agent.infrastructure.codingagent;
 import com.example.dvely.agent.application.port.out.CodingAgentCommand;
 import com.example.dvely.agent.application.port.out.CodingAgentPort;
 import com.example.dvely.agent.application.port.out.CodingAgentResult;
+import com.example.dvely.agent.application.port.out.CodingAgentSkills;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -59,8 +61,59 @@ abstract class AbstractCliCodingAgentAdapter implements CodingAgentPort {
     /** Model to run, or blank to leave the CLI's own default. */
     protected abstract String model();
 
+    /** Vendor-specific flags that come from settings rather than the fixed prefix. */
+    protected List<String> extraArgs() {
+        return List.of();
+    }
+
     /** Human-readable CLI name, used only in log lines. */
     protected abstract String cliName();
+
+    /**
+     * Where this CLI finds {@code skills} (#725): the files to stage before it starts. Only asked
+     * when the command carries skills — a run without them stages nothing.
+     */
+    protected abstract CodingAgentContainerRunner.StagedTree skillTree(CodingAgentSkills skills);
+
+    /**
+     * Flags that make this CLI use the staged skills, placed after every other flag and right
+     * before the prompt; none by default. Only added when the command carries skills.
+     */
+    protected List<String> skillArgs() {
+        return List.of();
+    }
+
+    /**
+     * Reads the CLI's stdout line by line while it runs (#600), or {@code null} when this CLI's
+     * output is only read at the end. The reader reports activity to
+     * {@link CodingAgentCommand#onActivity()} and may turn the raw stdout into the run's answer.
+     */
+    protected StreamReader streamReader(CodingAgentCommand command) {
+        return null;
+    }
+
+    /** One run's stdout reader. */
+    protected interface StreamReader extends Consumer<String> {
+
+        /** The run's closing text, given the stdout the runner kept. */
+        String answer(String stdout);
+
+        /**
+         * Why the run failed, as the CLI reported it in the stream, or {@code null} when it did
+         * not. Used in place of stderr for a failed run: a CLI printing events to stdout may print
+         * its error there too and leave stderr with nothing but noise (Codex does — measured on
+         * 0.153.2, a rejected key ends in a {@code turn.failed} line while stderr holds only
+         * "Reading additional input from stdin...").
+         */
+        default String failure() {
+            return null;
+        }
+
+        /** What the run used, from the CLI's closing line, or {@code null} when it did not say (#600 PR-3) */
+        default RunUsage usage() {
+            return null;
+        }
+    }
 
     @Override
     public final CodingAgentResult run(CodingAgentCommand command) {
@@ -70,6 +123,13 @@ abstract class AbstractCliCodingAgentAdapter implements CodingAgentPort {
             argv.add("--model");
             argv.add(model());
         }
+        argv.addAll(extraArgs());
+        CodingAgentSkills skills = command.skills();
+        List<CodingAgentContainerRunner.StagedTree> staged = List.of();
+        if (!skills.isEmpty()) {
+            argv.addAll(skillArgs());
+            staged = List.of(skillTree(skills));
+        }
         // The prompt is always the final, separate argv element — never concatenated into a flag
         // and never passed through a shell, so its content cannot become syntax.
         argv.add(command.prompt());
@@ -78,20 +138,30 @@ abstract class AbstractCliCodingAgentAdapter implements CodingAgentPort {
         // never on the command line, and never on a docker-java command field (see the runner).
         CodingAgentContainerRunner.Credential credential = credentialing(command.apiKey());
 
+        StreamReader reader = streamReader(command);
         CodingAgentContainerRunner.ContainerRunOutcome outcome =
-                runWithProvisionRetry(command, List.copyOf(argv), credential);
+                runWithProvisionRetry(command, List.copyOf(argv), credential, reader, staged);
+        String output = reader == null ? outcome.stdout() : reader.answer(outcome.stdout());
+        RunUsage usage = reader == null ? null : reader.usage();
+        if (usage != null) {
+            // The spend is the user's own key, so every run leaves its numbers — and these are what
+            // the session-resume measurement (#600 PR-3) compared.
+            log.info("{} 사용량 | workspace={} {}", cliName(), command.workspaceDir(), usage.summary());
+        }
 
         if (outcome.timedOut()) {
             log.warn("{} 실행 시간 초과: workspace={} timeout={}",
                     cliName(), command.workspaceDir(), command.timeout());
-            return CodingAgentResult.timedOut(outcome.stdout(), outcome.stderr());
+            return CodingAgentResult.timedOut(output, outcome.stderr());
         }
         if (outcome.exitCode() != 0) {
             log.warn("{} 비정상 종료: workspace={} exitCode={}",
                     cliName(), command.workspaceDir(), outcome.exitCode());
-            return CodingAgentResult.failed(outcome.stdout(), outcome.stderr(), outcome.exitCode());
+            String failure = reader == null ? null : reader.failure();
+            return CodingAgentResult.failed(output,
+                    failure == null || failure.isBlank() ? outcome.stderr() : failure, outcome.exitCode());
         }
-        return CodingAgentResult.succeeded(outcome.stdout(), outcome.stderr());
+        return CodingAgentResult.succeeded(output, outcome.stderr());
     }
 
     /**
@@ -102,14 +172,15 @@ abstract class AbstractCliCodingAgentAdapter implements CodingAgentPort {
      */
     private CodingAgentContainerRunner.ContainerRunOutcome runWithProvisionRetry(
             CodingAgentCommand command, List<String> argv,
-            CodingAgentContainerRunner.Credential credential) {
+            CodingAgentContainerRunner.Credential credential, StreamReader reader,
+            List<CodingAgentContainerRunner.StagedTree> staged) {
 
         int attempts = Math.max(1, properties.getMaxProvisionAttempts());
         CodingAgentProvisionException last = null;
 
         for (int attempt = 1; attempt <= attempts; attempt++) {
             try {
-                return runner.run(command.workspaceDir(), credential, argv, command.timeout());
+                return runner.run(command.workspaceDir(), credential, argv, command.timeout(), reader, staged);
             } catch (CodingAgentProvisionException e) {
                 last = e;
                 log.warn("코딩 에이전트 컨테이너 준비 실패({}/{}): {}", attempt, attempts, e.getMessage());

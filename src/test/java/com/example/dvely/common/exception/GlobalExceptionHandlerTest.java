@@ -1,6 +1,7 @@
 package com.example.dvely.common.exception;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -55,7 +56,7 @@ class GlobalExceptionHandlerTest {
                         new MissingPathController(), new ClientGoneController(),
                         new UnexpectedErrorController(), new GithubReauthorizationController(),
                         new UserLimitController(), new InternalTailController(),
-                        new JdkOriginController())
+                        new JdkOriginController(), new PreviewInUseController())
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
     }
@@ -140,6 +141,21 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void aPreviewInUseIsA409ThatListsWhatItKeptOpen() throws Exception {
+        // #650: 세 닫기 경로가 같은 응답을 낸다. FE 는 data.blocked 로 어느 작업이 막았는지 보이고, 메시지를 그대로 쓴다.
+        mockMvc.perform(delete("/contract/preview-in-use"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.code").value("PREVIEW_IN_USE"))
+                .andExpect(jsonPath("$.message").value(
+                        "진행 중이거나 결정을 기다리는 작업이 쓰는 프리뷰라 닫을 수 없습니다. 결과 승인을 먼저 결정해 주세요."))
+                .andExpect(jsonPath("$.data.blocked[0].sessionId").value("session-1"))
+                .andExpect(jsonPath("$.data.blocked[0].projectId").value(12))
+                .andExpect(jsonPath("$.data.blocked[0].taskId").value("task-1"))
+                .andExpect(jsonPath("$.data.blocked[0].taskStatus").value("WAITING_RESULT_APPROVAL"));
+    }
+
+    @Test
     void theResponseMessageCarriesNoInternalIdOrStatusTail() throws Exception {
         // FE 는 message 를 화면 문구로 그대로 쓴다. 꼬리는 로그에만 남는다.
         mockMvc.perform(get("/contract/internal-tail"))
@@ -184,6 +200,25 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.status").value(409))
                 .andExpect(jsonPath("$.code").value("CONFLICT"))
                 .andExpect(jsonPath("$.message").value("이미 처리된 상태입니다"));
+    }
+
+    @Test
+    void 비동기_타임아웃은_ERROR_가_아니고_흘려보낸_응답에는_아무것도_쓰지_않는다() throws Exception {
+        // #624: 프리뷰 SSE 프록시는 spring.mvc.async.request-timeout 에 닿으면 이 예외로 끝난다(EventSource 가 재연결하는
+        // 정상 종료). 전용 처리기가 없을 때는 catch-all 이 받아 스택과 함께 ERROR 를 남겼다 — 실측으로 30초마다 하나.
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+        org.springframework.mock.web.MockHttpServletResponse streaming = new org.springframework.mock.web.MockHttpServletResponse();
+        streaming.setCommitted(true);
+        org.springframework.mock.web.MockHttpServletResponse untouched = new org.springframework.mock.web.MockHttpServletResponse();
+
+        List<ILoggingEvent> logs = capturingAdviceLogs(() -> {
+            handler.handleAsyncTimeout(new org.springframework.web.context.request.async.AsyncRequestTimeoutException(), streaming);
+            handler.handleAsyncTimeout(new org.springframework.web.context.request.async.AsyncRequestTimeoutException(), untouched);
+        });
+
+        assertThat(logs).noneMatch(event -> event.getLevel().isGreaterOrEqual(Level.WARN));
+        assertThat(streaming.getStatus()).as("이미 흘려보낸 응답은 그대로 둔다").isEqualTo(200);
+        assertThat(untouched.getStatus()).as("아무것도 쓰지 않았으면 503(부트 기본 처리와 같은 상태)").isEqualTo(503);
     }
 
     @Test
@@ -287,6 +322,17 @@ class GlobalExceptionHandlerTest {
             throw new com.example.dvely.common.limit.UserLimitExceededException(
                     com.example.dvely.common.response.ErrorCode.PREVIEW_LIMIT_EXCEEDED,
                     "열린 프리뷰가 3개라 새 프리뷰를 띄울 수 없습니다.");
+        }
+    }
+
+    @RestController
+    private static class PreviewInUseController {
+
+        @DeleteMapping("/contract/preview-in-use")
+        Long close() {
+            throw new com.example.dvely.preview.application.service.PreviewInUseException(List.of(
+                    new com.example.dvely.preview.application.result.InUsePreview("session-1", 12L, "task-1",
+                            com.example.dvely.agent.application.dto.TaskStatus.WAITING_RESULT_APPROVAL)));
         }
     }
 

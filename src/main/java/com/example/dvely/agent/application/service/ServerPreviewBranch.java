@@ -41,6 +41,7 @@ public class ServerPreviewBranch {
     private final UserRepository userRepository;
     private final AuthCommandService authCommandService;
     private final ServerPushLedger pushLedger;
+    private final AgentCommitMessage commitMessage;
 
     public boolean enabled() {
         return properties.pushEnabled();
@@ -77,7 +78,8 @@ public class ServerPreviewBranch {
             PreviewBranchPushService.writeDefaultGitignore(dockerService, containerId);
         }
         try {
-            Published published = publisher.publish(request(containerId, repoFullName, username, userToken, taskId),
+            Published published = publisher.publish(
+                    request(containerId, repoFullName, username, userToken, commitMessage.forTask(taskId)),
                     approvedTree, allowProtected, Set.of(), expectedBase(containerId));
             published.commit().ifPresent(commit -> {
                 pushLedger.recordTask(repoFullName, commit.name(), taskId);
@@ -134,14 +136,15 @@ public class ServerPreviewBranch {
         }
     }
 
-    private Request request(String containerId, String repoFullName, String username, String userToken, String taskId) {
+    /** {@code message} 는 커밋할 때만 쓴다. 검토({@link #inspect})는 커밋하지 않으므로 빈 문자열을 넘긴다. */
+    private Request request(String containerId, String repoFullName, String username, String userToken, String message) {
         return new Request(
                 repoFullName == null ? null : PreviewBranchPushService.githubUrl(repoFullName),
                 userToken == null ? null : new UsernamePasswordCredentialsProvider(username, userToken),
                 PREVIEW,
                 List.of(PREVIEW),
                 () -> dockerService.openDirectoryArchive(containerId, ContainerPaths.APP_DIR),
-                "feat: apply Qeploy Agent task " + taskId);
+                message);
     }
 
     /** 만료됐으면 갱신한다. 갱신 뒤에는 다시 읽지 않고 돌려받은 토큰을 쓴다(AuthCommandService 주석 참고). */

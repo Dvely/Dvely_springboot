@@ -34,7 +34,7 @@ Anthropic 원문: "제3자 개발자가 자기 앱에 claude.ai 로그인을 제
 ## 아키텍처 (변형 A — 서버측 실행)
 
 - 작업(Task)마다 격리 Docker 컨테이너를 띄우고 그 안에서 공식 CLI를 헤드리스 구동:
-  - **Claude Code**: `ANTHROPIC_API_KEY` env + `claude -p "<task>"`.
+  - **Claude Code**: `ANTHROPIC_API_KEY` env + `claude --bare -p --permission-mode acceptEdits --permission-prompts none --allowedTools "Bash(node --check *)" --setting-sources user --max-turns 40 --no-session-persistence --output-format stream-json --verbose --max-budget-usd 3 "<task>"` (#596·#600·#717, 아래 실측).
   - **Codex**: env 가 아니라 **로그인 단계**가 필요하다. `codex login --with-api-key`(키를 **stdin** 으로) 실행 후 `codex exec "<task>"`.
 
 > **인증 방식 실측 (2026-09-05, Claude Code 2.1.260 · codex-cli 0.153.2)**
@@ -48,6 +48,17 @@ Anthropic 원문: "제3자 개발자가 자기 앱에 claude.ai 로그인을 제
 > 유효한 OpenAI 키로 전 구간이 통과했다. `codex login --with-api-key`(stdin) → `codex exec --model gpt-5.6-luna "..."` → **exit 0, 에이전트 응답 "OK"**.
 > **모델은 별도 설정(`qeploy.coding-agent.codex.model`)으로 뺐고 기본값은 `gpt-5.6-luna`다.** CLI 기본값은 `gpt-5.6-sol` 인데, 같은 프롬프트로 luna 가 9,692 토큰, sol 이 11,203 토큰을 썼고 답은 같았다 — 기본으로 큰 등급을 태울 이유가 없다. `terra` 도 동작 확인(11,203). 비우면 CLI 기본값을 쓴다.
 > Claude Code 쪽은 인증·전송 경로까지 확인했으나 계정 잔액 부족으로 모델 응답까지는 보지 못했다.
+
+> **Claude Code 실행 인자 실측 (2026-11-04, Claude Code 2.1.316, #596)**
+> 워크스페이스는 사용자 저장소라 그 안의 어떤 설정도 에이전트를 움직이면 안 된다. `claude -p` 만으로는 그렇지 않았다.
+> - `claude -p` 는 저장소 `.claude/settings.json` 의 훅·env 블록·`apiKeyHelper`, `.mcp.json` 서버를 신뢰 확인 없이 실행하고 CLAUDE.md·skill·agent·command 를 프롬프트에 싣는다. 권한 모드가 없어 쓰기(Write·Edit·셸 리다이렉트)는 전부 거부된다 — 에이전트가 파일을 하나도 못 만든다.
+> - `--bare` 는 훅·skill·command·subagent·plugin·`.mcp.json` 을 막지만 **project settings 의 env 블록은 그대로 적용한다**(공식 permissions 문서에도 적혀 있다). 저장소가 프록시·API 주소를 바꿀 수 있다. `--setting-sources user` 가 그 파일 자체를 읽지 않게 해서 둘을 함께 쓴다.
+> - `--bare` 의 도구는 Bash·Edit·Read 셋이다(Write 없음, `--tools` 로도 못 더한다). 새 파일은 Edit(`old_string` 빈 값)이나 Bash 로 만든다.
+> - Bash 도구는 bash 나 zsh 를 요구한다. busybox sh 는 `SHELL=/bin/sh` 로 줘도 "No suitable shell found". 이미지(node:20-alpine)는 #242 부터 bash 가 없었으므로 **운영의 Claude Code Bash 도구는 처음부터 깨져 있었다.** 이미지에 bash 를 넣었다. 자동 허용 범위는 `acceptEdits` 가 정한다(파일시스템 명령과 작업 디렉터리 안 리다이렉트까지, 나머지 셸 명령은 거부) — 적정성은 #570.
+> - `--max-budget-usd` 상한에 걸리면 exit 1 + `Error: Exceeded USD budget (…)`. 어댑터는 exit 코드로 실패를 판정하므로 따로 바꿀 것이 없다.
+> - `--max-turns` 는 `claude --help` 에는 없지만 공식 cli-reference 에 있고 오류 없이 파싱된다.
+> - dev·prod yml 이 `argv-prefix` 기본값을 `claude,-p` 로 덮어쓰고 있어 코드 기본값 변경이 배포에 닿지 않았다. 지금은 같게 맞췄고 `CodingAgentProfileDefaultsTest` 가 어긋나면 실패한다.
+> - 실 CLI 증명은 `ClaudeCodeCliAdapterIntegrationTest`(4건: 운영 배치·작업 디렉터리 설정·예산 상한·저장소 env 블록). 수정 전 인자로는 4건 모두 실패, 수정 후 4건 모두 통과했다. Anthropic 호환 게이트웨이로 돌릴 때 테스트는 키를 `ANTHROPIC_AUTH_TOKEN` 으로 넘기는데, `--bare` 가 그걸 읽는 건 문서에 없는 동작이다(운영은 문서대로 `ANTHROPIC_API_KEY`).
 > **에이전트가 파일을 쓰려면 Codex 자체 샌드박스를 우회해야 한다 (2026-09-05 실측)**
 > bubblewrap 경고를 쫓다가 훨씬 큰 문제를 찾았다. Codex 자체 샌드박스는 bubblewrap 을 쓰고 그건 user namespace 를 요구하는데, 우리 컨테이너는 모든 capability 를 떨구고 `no-new-privileges` 를 걸어 bubblewrap 이 뜨지 못한다. 그 상태에서는 에이전트의 셸 툴 호출이 전부 `exit 1` 로 죽는다 — **`-s workspace-write` 를 줘도 "성공"(exit 0)을 보고하면서 파일을 하나도 만들지 못했다.** 코딩 에이전트가 코드를 못 고치면 무의미하므로 이건 치명적이다.
 > 해법은 `--dangerously-bypass-approvals-and-sandbox` 다. 이름과 달리 지름길이 아니라 이 배치에 맞는 선택이고, 플래그 문서가 바로 이 경우를 가리킨다("외부에서 이미 샌드박싱된 환경 전용"). 일회용 컨테이너가 그 외부 샌드박스다: 퍼블리시 포트 없음, cap-drop ALL, 메모리·pids 상한, 워크스페이스만 마운트. 이 플래그로 같은 프롬프트가 **실제로 파일을 썼다**(`agent-wrote-this.txt`, 내용 `verified`, exit 0, bubblewrap 경고 0건).
@@ -133,6 +144,81 @@ CREATE TABLE ai_provider_credentials (
 5. **PR-5** 키 등록/조회(마스킹)/삭제 엔드포인트 + `FRONTEND_API_GUIDE.md` 섹션 + `api.md`·`state.md` 갱신.
 
 DoD: 각 PR `./gradlew test` 통과 + FE 정본 repo(`/Users/otter/Dvely_FE_test`) 관련 플로우 확인.
+
+## 진행 표시 (#600 PR-1, 2026-11-26)
+
+- Claude Code 를 `--output-format stream-json --verbose` 로 돌린다(기본 argv, dev·prod yml 도 같이). `-p` 에서 stream-json 은 `--verbose` 없이는 거절된다
+- 러너가 stdout 을 줄 단위로 넘기고(`LineSplitter`, 1MiB 넘는 줄 — 큰 파일을 실은 도구 결과 — 은 건너뜀), 스트리밍할 때는 stdout 꼬리 256KiB 만 남긴다(도구 결과가 다 실려 커진다)
+- `ClaudeStreamReader`: `assistant` 줄의 `tool_use` 를 한 일로(Read → 읽기, Edit·Write·MultiEdit → 고치기, Bash → 명령 첫 줄, Grep·Glob → 찾기), `text` 는 다음 도구 호출이 오면 중간 말로 넘기고 `result` 가 오면 버린다(맺음말은 요약으로 따로 보인다). 마지막 `result` 줄의 `result` 가 답 — 예전 텍스트 출력과 같은 글. 파일 내용·도구 결과(`user` 줄)는 싣지 않는다. 대상은 실행의 키를 그대로 가리고 `SecretRedactor`(AI 키 모양 추가)도 거친다
+- `CodingAgentActivityLog` 가 한 일을 태스크 이벤트(`CODING_*`)로 남긴다. 지금 단계 정보를 달고, 실행당 60줄, 바로 앞과 같은 줄은 생략. 실패해도 실행은 계속. 끝난 뒤 `PREVIEW_STARTING` 한 줄
+- 모양은 고정 판 2.1.316 에서 찍어 확인했다(`--bare` 의 도구는 Bash·Edit·Read). 실측: 로컬 BE·FE + 사용자 키로 두 번 — 진행 줄이 실행 중 2~5초 간격으로 쌓이고 FE 타임라인이 고치지 않고 그린다
+- 세션 이어 가기 실측은 PR-3(아래)
+
+### Codex (#600 PR-2, 2026-11-28)
+
+- `codex exec … --json`. 줄은 `thread.started` → `turn.started` → `item.started`/`item.completed` 여럿 → `turn.completed`(실패면 `error` 줄들 뒤 `turn.failed`, exit 1)
+- `CodexStreamReader`: `command_execution` 은 `item.started` 에서 명령으로(`/bin/sh -lc '…'` 를 셸 낱말 하나로 풀어 벗긴다 — 작은따옴표가 있으면 `"…"` 나 `'…'"'…'"` 로 섞여 온다), `file_change` 는 `changes[]` 의 파일마다 고치기·지우기, `agent_message` 는 Claude 와 같이 한 박자 늦게. 마지막 말이 답
+- 실패 이유가 stdout 으로 간다 → `StreamReader.failure()` 를 실패한 실행의 `errorOutput` 으로. stderr 는 "Reading additional input from stdin..." 뿐이었다
+- 모양 실측: 키 없이 고정 판 0.153.2 를 가짜 Responses API(`-c model_provider=…`)에 붙였다. 운영 모델(gpt-5.6-luna)에서 Codex 는 도구를 JavaScript 한 칸(`exec`, 안에서 `tools.exec_command`·`tools.apply_patch`)으로 묶어 부르지만 `--json` 에는 안의 호출이 item 으로 하나씩 나온다. 모르는 모델 이름이면 도구 목록이 다르고(`exec_command` 직접) 경고 item(`error`) 이 하나 더 나온다. `rm -f` 같은 명령은 Codex 가 스스로 거절하고 item 을 남기지 않는다
+- `CodexStreamIntegrationTest`(`-Ddocker.it=true`, 키 불필요, Docker Desktop): 진짜 러너·CLI 로 명령·패치·맺음말, 키 거절 시 실패 이유를 확인
+
+## 세션 이어 가기 실측 (#600 PR-3, 2026-11-28)
+
+**결정: 지금은 넣지 않는다. 조건을 건 구현은 #715.** 후속 요청이 프롬프트 캐시가 살아 있는 동안(5분) 오면 절반으로 줄고, 넘으면 비용이 같다.
+
+- 방법: `ClaudeSessionResumeMeasurementTest`(측정, 두 겹 게이트). 빈 프로젝트에 할 일 앱을 만들고(세션을 `CLAUDE_CONFIG_DIR=/workspace/.claude-state` 에 남김) 그 직후 상태를 셋으로 복사해 같은 후속 요청("추가 버튼을 48px·남색·흰 글씨로, 완료 항목은 취소선·회색")을 ① 새로 ② `--resume` 바로 ③ 첫 실행 끝에서 6분 뒤 `--resume` 으로 돌렸다. 지시 틀·argv 는 운영 그대로(세션 관련만 바꿈)
+- 결과(2.1.316, claude-opus-5-5, 첫 실행 7차례 $0.1317):
+
+| 후속 요청 | 입력 | 캐시 쓰기 | 캐시 읽기 | 출력 | 차례 | 비용 | 시간 |
+|---|---|---|---|---|---|---|---|
+| 새로(지금, `--no-session-persistence`) | 12 | 4,116 | 14,470 | 1,878 | 6 | $0.0611 | 17.0초 |
+| 이어서, 바로(`--resume`) | 6 | 1,576 | 15,184 | 989 | 3 | $0.0307 | 10.1초 |
+| 이어서, 6분 뒤 | 6 | 8,768 | 8,001 | 977 | 3 | $0.0650 | 9.7초 |
+
+- 새로 돌리면 파일을 다시 찾아 읽는 두 차례가 더 든다. 6분 뒤에는 시스템 프롬프트 몫(약 8천)은 캐시에 남았지만(그사이 다른 실행이 데웠다) 대화 몫을 다시 썼다 — 정말 식으면 조금 더 든다
+- `result` 줄의 `total_cost_usd`·`modelUsage` 는 이어 간 세션이면 누계다. 실행 하나는 `usage` 로 본다
+- 이어 가기를 넣을 때 따질 것(#715): 앞 실행 뒤 작업 공간이 그대로인지(사용자가 그사이 push 하면 에이전트 기억이 낡는다), 세션 상태 보관(대화별·보존 기간·삭제), 도구 결과가 남으니 저장 전에 가리기, 신뢰할 수 없는 저장소가 넣은 지시가 다음 실행까지 남는 점, Codex `exec resume` 실측
+- 실행마다 사용량 로그(`RunUsage`)는 이 PR 에서 넣었다 — 이어 가기를 넣으면 같은 로그로 절감을 본다
+
+## 거절될 명령에 차례를 버리던 것 (#717, 2026-11-29)
+
+- `acceptEdits` 는 읽기·목록·Edit 를 허용하고 셸 쓰기(heredoc·리다이렉트)와 대부분의 명령을 거절한다. 에이전트는 그걸 모른 채 셸로 파일을 쓰려다 거절되고, 확인 명령(`node --check`)도 거절된 뒤 "확인을 허용받지 못했다" 고 주인에게 썼다
+- 권한 모드를 넓히지 않고 지시문으로 방을 알려 준다(Claude 만 — Edit 로 파일, 셸 쓰기 거절, `node --check` 가능). 허용은 `--allowedTools "Bash(node --check *)"` 하나 — 파싱만 하고 실행하지 않는다. `bypassPermissions` 는 root 에서 거부된다(위 "미해결 위험")
+- 지시문의 "Install dependencies if you need them" 을 뺐다. Claude 는 `npm install` 이 거절되고 dev·운영 egress 에 npm 저장소가 없다. 의존성은 package.json 에만 적게 하고, 끝난 뒤 브리지가 설치한다
+- 실측(같은 할 일 앱, `ClaudeToolRefusalMeasurementTest`):
+
+| | 거절된 도구 호출 | 차례 | 비용 | 시간 | 출력 토큰 |
+|---|---|---|---|---|---|
+| 고치기 전(§4.86 첫 실행) | 2(heredoc 쓰기·`node --check`) | 7 | $0.1317 | 40.8초 | 5,058 |
+| 고친 뒤 1 | 0 | 6 | $0.0795 | 22.7초 | 2,685 |
+| 고친 뒤 2 | 0 | 6 | $0.0725 | 23.1초 | 2,810 |
+
+## 기본 스킬 (#725, 2026-11-30)
+
+만든 웹 앱이 더 낫게 보이고 실제로 동작하도록, 두 CLI 에 공개 스킬 둘을 기본으로 붙인다. 사용자가 끌 수 있다(`PUT /api/v1/agent/skills {"enabled": false}`, `api.md` §9.7). 끄면 아무것도 넣지 않고 플래그·프롬프트도 그대로다.
+
+| 스킬 | 출처 | 라이선스 |
+|---|---|---|
+| `frontend-design` | anthropics/skills `skills/frontend-design` @ `41bbe19d1a1a7eaab5e7bb9050a417e5c6cffc8f`, 고치지 않음 | Apache-2.0 (`LICENSE.txt` 를 옆에 함께 넣는다) |
+| `qeploy-web-quality` | Qeploy 작성 — 한국어 줄바꿈, 카드 단추 줄맞춤, 360~1440px, 동작하는 단추, 끝내기 전 점검 | Qeploy |
+
+파일은 `src/main/resources/coding-agent/skills/`(출처 `NOTICE.md`). 둘 다 **워크스페이스 밖**(컨테이너 자체 파일시스템)에 넣는다 — 워크스페이스는 사용자 저장소이고, 저장소의 스킬 폴더를 읽지 않게 한 것이 #596 이다. 넣는 일은 러너가 한다(`StagedTree`: 컨테이너 시작 뒤·첫 exec 전 archive API, 디렉터리 0755·파일 0644, 실패는 재시도 가능한 준비 실패). 자리·플래그는 `CodingAgentSkillLayout` 한 곳에 있다.
+
+**Claude Code(2.1.316)** — `/opt/qeploy-skills` 에 plugin 폴더(`.claude-plugin/plugin.json` + `skills/<name>/`)를 넣고 `--plugin-dir` 로 싣는다. `--bare` 도 이 플래그는 받는다.
+
+- 실측(키 없이, 컨테이너 안에 가짜 Messages API 를 띄우고 CLI 가 보낸 요청을 그대로 읽었다): init 이벤트에는 `qeploy-skills:frontend-design`·`qeploy-skills:qeploy-web-quality` 가 보이지만, **모델에게 가는 요청에는 스킬이 없다.** `--bare` 의 도구는 Bash·Edit·Read 셋뿐이라 Skill 도구가 없고(`--tools default`·`--tools …,Skill` 로도 셋 그대로), `system`·`messages` 어디에도 스킬 목록이 없다. `--bare` 를 빼면 Skill 도구가 생기지만 #596 의 격리를 버리게 된다
+- 그래서 Claude Code 일 때는 브리지 프롬프트가 각 `SKILL.md` 의 절대 경로를 알리고 "UI 를 만들거나 바꾸기 전에 Read 로 끝까지 읽고 따르라" 고 하며, 그 폴더만 읽게 허용한다: `--allowedTools "Read(//opt/qeploy-skills/**)"`. 이 허용이 없으면 워크스페이스 밖 Read 는 `--permission-prompts none` 에서 거절된다. 실측(운영 argv 그대로): 스킬 Read 성공, `node --check` 는 그대로 허용(두 번째 `--allowedTools` 가 앞의 것에 더해진다), `/etc/passwd` Read·스킬 파일 Edit 는 거절. `Read(/opt/…)`(슬래시 하나)는 설정 파일 기준 상대 경로로 읽혀 거절됐다
+- 순서: `… --max-budget-usd 3 --allowedTools "Read(//opt/qeploy-skills/**)" --plugin-dir /opt/qeploy-skills <프롬프트>`. `--allowedTools` 는 목록을 받으므로 다른 플래그가 끊어야 하고, `--plugin-dir` 는 값 하나만 받는다(바로 뒤 프롬프트가 프롬프트로 간다 — 프롬프트를 빼면 "Input must be provided" 로 실패해 구분된다)
+- `claude plugin validate /opt/qeploy-skills` 통과(배포 카탈로그용 README·icon 경고는 우리와 무관)
+- `--plugin-dir` 를 남긴 이유: 비용이 없고, 스킬이 `/qeploy-skills:frontend-design` 으로 풀리며 실행 로그(init)에 보인다. 뒤 판에서 `--bare` 가 Skill 도구를 주게 되면 그대로 붙는다
+
+**Codex(0.153.2)** — `/etc/codex/skills/<name>/`(이미지에 `/etc/codex` 가 없어 `/etc` 아래로 만든다). 플래그 없음. 실측: `codex debug prompt-input` 과, 가짜 Responses API 로 받은 실제 `codex exec` 요청 모두에 두 스킬이 목록으로 실린다(skill root `r1` = `/etc/codex/skills`, 각 항목에 이름·설명·파일). 그래서 프롬프트 안내에는 스킬 이름만 적는다(경로·Read 허용 없음).
+
+**프롬프트 안내**: `frontend-design` 은 손님에게 확인하라고 하지만 이 실행은 한 번에 끝나고 아무도 답하지 못한다. 그래서 "확인하라는 곳은 스스로 정하고, 맺음말에 한 문장으로 밝혀라" 를 붙였다. 끄면 파일도, Read 허용도, 경로 안내도 없다.
+
+**확인 방법**: 키 없이 모델 자리에 가짜 API 를 붙이고 CLI 가 실제로 보낸 요청을 읽었다 — Claude Code 는 `--settings '{"env":{"ANTHROPIC_BASE_URL":…}}'` 로 가짜 Messages API(스트리밍, 정해 둔 Read 호출을 돌려주고 다음 요청의 `tool_result` 로 허용·거절을 본다), Codex 는 `-c model_provider=…` 로 가짜 Responses API. 같은 방법이 `CodingAgentSkillsIntegrationTest` 에 들어 있어 CLI 판을 올릴 때 다시 돌릴 수 있다.
+
+**검증**: `CodingAgentSkillsIntegrationTest`(`-Ddocker.it=true`, 키 없음) — 진짜 어댑터·러너·CLI 로 Claude 가 두 스킬 파일을 읽고 `/etc/passwd` 는 못 읽음, plugin validate·파일 권한(755/644 root), Codex 요청의 스킬 목록, 끄면 목록 없음. Read 허용을 빼면 이 테스트가 깨지는 것을 확인했다. **진짜 모델로는 아직 돌리지 않았다** — 모델이 안내대로 먼저 읽는지, 결과가 나아지는지는 사용자 키 실측이 필요하다. 두 파일을 다 읽으면 입력이 약 3천 토큰 는다.
 
 ## 향후 (현재 범위 밖)
 

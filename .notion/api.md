@@ -7,9 +7,9 @@
 - 기준일: 2026-10-20
 - 기준 커밋: `02a2240` (PR #475 플래너 instruction 언어 반영, develop). 직전 기준은 `113abf0`(2026-08-15, PR #104 프리뷰 게이트웨이 인가 반영)
 - 기준 코드: `src/main/java/com/example/dvely/**/presentation/*Controller.java`
-- 현재 공개 엔드포인트: 118개(2026-10-23 CloudConnection +1 `PUT /cloud-connections/{id}/credentials` #491). 그 전 117개는 직전 기준(`113abf0` 시점) 94개에서 +23 — Agent +2(`GET /agent/ai-providers` §9.6, `GET /agent/conversations/{conversationId}/active-task` §9), AiCredential +3(§16), ApiToken +3(§18), Template +2(§17), CloudConnection +1(`GET /cloud-connections/requirements`), DomainBinding +1(`GET /domains/hosting-targets`), DomainTls +1(`GET /tls/allow`), PreviewGateway +1(SSE 프록시), PreviewRuntimeConfig +2(`GET/PUT /projects/{projectId}/preview/runtime`), Provisioning +7(§19). 2026-09-28 이후로는 수가 바뀌지 않았다
-  - 모듈별: Agent 10 · AiCredential 3 · ApiToken 3 · Approval 4 · AuditLog 1 · Auth 7 · Change 3 · Chat 9 · CloudConnection 8 · Deployment 10 · DomainBinding 8 · DomainTls 1 · Environment 5 · PreviewGateway 2 · PreviewRuntimeConfig 2 · PreviewSession 4 · ProjectPreview 2 · Project 24 · Provisioning(DB) 3 · Provisioning(Server) 4 · Template 2 · User 1 · Webhook 1
-  - 재집계 명령: `grep -rE "@GetMapping|@PostMapping|@PutMapping|@PatchMapping|@DeleteMapping|@RequestMapping\(" src/main/java --include="*Controller.java"` 후 클래스 레벨 `@RequestMapping` 6개(Agent/Auth/PreviewSession/Project/User/Webhook) 제외
+- 현재 공개 엔드포인트: 136개(2026-11-30 재집계 — AgentSkill +2 `GET·PUT /agent/skills` #725, §9.7. 나머지 +10 은 11-12 이후 추가됐는데 이 줄에 반영되지 않았던 것이고, 아래 모듈별 수는 11-12 기준이다. 클래스 레벨 `@RequestMapping` 은 AgentSkill 이 더해져 8개). 그 전 124개(2026-11-12 — DeviceShare +3 `POST·GET /device-shares`·`DELETE /device-shares/{shareId}` #652, §20. WebSocket 두 개(기기 터널·뷰어 소켓)는 컨트롤러 매핑이 아니라 세지 않는다). 그 전 121개(2026-11-09 재집계 — User +2 `GET /users/me/withdrawal`·`DELETE /users/me` #613, Approval +1 `GET /approvals/{approvalId}/result-scope` #532는 추가 때 이 줄에 반영되지 않았던 것). 그 전 118개는 2026-10-23 CloudConnection +1(`PUT /cloud-connections/{id}/credentials` #491). 그 전 117개는 직전 기준(`113abf0` 시점) 94개에서 +23 — Agent +2(`GET /agent/ai-providers` §9.6, `GET /agent/conversations/{conversationId}/active-task` §9), AiCredential +3(§16), ApiToken +3(§18), Template +2(§17), CloudConnection +1(`GET /cloud-connections/requirements`), DomainBinding +1(`GET /domains/hosting-targets`), DomainTls +1(`GET /tls/allow`), PreviewGateway +1(SSE 프록시), PreviewRuntimeConfig +2(`GET/PUT /projects/{projectId}/preview/runtime`), Provisioning +7(§19). 2026-09-28 이후로는 수가 바뀌지 않았다
+  - 모듈별: Agent 10 · AiCredential 3 · ApiToken 3 · Approval 5 · AuditLog 1 · Auth 7 · Change 3 · Chat 9 · CloudConnection 9 · Deployment 10 · DomainBinding 8 · DomainTls 1 · Environment 5 · PreviewGateway 2 · PreviewRuntimeConfig 2 · PreviewSession 4 · ProjectPreview 2 · Project 24 · Provisioning(DB) 3 · Provisioning(Server) 4 · Template 2 · User 3(`UserController` 1 + `UserWithdrawalController` 2) · Webhook 1
+  - 재집계 명령: `grep -rE "@GetMapping|@PostMapping|@PutMapping|@PatchMapping|@DeleteMapping|@RequestMapping\(" src/main/java --include="*Controller.java"` 후 클래스 레벨 `@RequestMapping` 7개(Agent/Auth/PreviewSession/Project/User/UserWithdrawal/Webhook) 제외
 - 이 문서는 현재 코드에 존재하는 API와 PRD 달성을 위해 앞으로 필요한 API를 구분한다.
 - 아래의 `예정 API`는 설계 후보이며 아직 호출 가능한 계약이 아니다.
 
@@ -63,11 +63,11 @@
 - `405 Method Not Allowed`: `METHOD_NOT_ALLOWED`
 - `409 Conflict`: 중복 생성 등 상태 충돌 (예: 동일 (project, scope, key) 환경변수 재생성). `IllegalStateException` 전반과 낙관적 잠금 경합(`@Version`, "다른 요청과 동시에 수정되어…")도 409다
 - `429`/`502`/`503`: AI 제공자 호출 실패 — `AI_PROVIDER_RATE_LIMITED`(429) · `AI_PROVIDER_ERROR`(502) · `AI_PROVIDER_UNAVAILABLE`(503)
-- `429 Too Many Requests`: 사용자별 동시 실행 상한(#509) — `ACTIVE_RUN_LIMIT_EXCEEDED`(새 런) · `PREVIEW_LIMIT_EXCEEDED`(새 프리뷰 컨테이너). 메시지에 지금 수·상한·다음 행동이 들어 있으니 그대로 보여 주면 된다. 시간이 지나면 풀리는 것이 아니라 진행 중인 것이 끝나거나 닫혀야 풀리므로 `Retry-After` 는 없다. 아래 §2.6
+- `429 Too Many Requests`: 동시 실행 상한 — 사용자별(#509) `ACTIVE_RUN_LIMIT_EXCEEDED`(새 런) · `PREVIEW_LIMIT_EXCEEDED`(새 프리뷰 컨테이너), 서버 전체(#624) `PREVIEW_CAPACITY_EXCEEDED`(새 프리뷰 컨테이너). 메시지에 다음 행동이 들어 있으니 그대로 보여 주면 된다. 시간이 지나면 풀리는 것이 아니라 진행 중인 것이 끝나거나 닫혀야 풀리므로 `Retry-After` 는 없다. 아래 §2.6
 - `503 Service Unavailable`: `PREVIEW_ENVIRONMENT_UNAVAILABLE`(Docker 접근 불가), `TEMPLATE_CATALOG_UNAVAILABLE`(§17.3)
 - `500 Internal Server Error`: 처리되지 않은 외부 연동/서버 오류
 
-도메인 전용 코드: `GITHUB_APP_NOT_INSTALLED`(403) · `GITHUB_APP_REPOSITORY_ACCESS_DENIED`(403) · `GITHUB_APP_REAUTHORIZATION_REQUIRED`(403, 설치는 있으나 사용자 토큰이 없거나 GitHub 가 리프레시를 거부 — 재인증으로 보낸다, #516) · `AI_CREDENTIAL_NOT_REGISTERED`(400) · `INVALID_TOKEN`/`EXPIRED_REFRESH_TOKEN`/`REVOKED_REFRESH_TOKEN`(401).
+도메인 전용 코드: `GITHUB_APP_NOT_INSTALLED`(403) · `GITHUB_APP_REPOSITORY_ACCESS_DENIED`(403) · `GITHUB_APP_REAUTHORIZATION_REQUIRED`(403, 설치는 있으나 사용자 토큰이 없거나 GitHub 가 리프레시를 거부 — 재인증으로 보낸다, #516) · `AI_CREDENTIAL_NOT_REGISTERED`(400) · `INVALID_TOKEN`/`EXPIRED_REFRESH_TOKEN`/`REVOKED_REFRESH_TOKEN`(401) · `WITHDRAWAL_BLOCKED`(409, 사용자 AWS 에 자원이 남아 탈퇴하지 않음 — 오류 응답 가운데 **`data` 가 실리는 코드**다(다른 하나는 `PREVIEW_IN_USE`). 남은 자원 목록이 들어 있다, §4.2). · `PREVIEW_IN_USE`(409, 진행 중이거나 결정을 기다리는 작업이 쓰는 프리뷰라 닫지 않음 — 아무것도 닫지 않았고 `data.blocked` 에 막은 세션 `{sessionId, projectId, taskId, taskStatus}` 목록이 실린다, §13.4·#650)
 
 - 400·403·404·409 의 `message` 는 화면 문구로 쓸 수 있게, 끝에 붙은 내부 식별자·상태값 꼬리(`taskId=…`, `approvalId=…`, `status=…` 등)를 떼고 내려간다(`UserFacingMessage`). 로그에는 원문이 남는다. 사용자에게 의미 있는 값(환경변수 키·저장소·브랜치)과 실패 진단(`exit=…`)은 남는다
 - 클라이언트가 응답 도중 연결을 끊은 경우(SSE 탭 닫기 등, `AsyncRequestNotUsableException`)는 오류 응답을 쓰지 않고 DEBUG 로그 한 줄만 남긴다(#423). ERROR 수를 배포 건강 신호로 쓰기 때문이다.
@@ -96,7 +96,7 @@
 
 ---
 
-### 2.6 사용자별 동시 실행 상한 (Issue #509)
+### 2.6 동시 실행 상한 — 사용자별(Issue #509)·서버 전체(Issue #624)
 
 한 사용자가 실행 스레드와 프리뷰 컨테이너를 독점하지 않게 한다. 값은 `qeploy.limits.per-user.*`(env `QEPLOY_LIMITS_PER_USER_*`), 1 미만이면 기동을 멈춘다.
 
@@ -110,6 +110,17 @@
 - 같은 사용자의 동시 요청도 상한을 넘지 못한다. 런은 사용자 행 잠금으로 한 줄로 세우고, 프리뷰는 행을 저장한 뒤 다시 세어 넘친 쪽이 물러난다(동시에 몰리면 둘 다 물러날 수 있다 — 다시 시도하면 된다)
 - 상한을 보지 않는 전이: 결과 승인·저장소 연결 승인 뒤의 재개(런마다 한 번, 이미 실행된 런의 남은 단계. 그 승인 처리는 GitHub 반영 중 토큰 갱신이 사용자 행을 잠글 수 있어 같은 잠금을 쥘 수 없다), 빌드 실패 자동 복구, 멈춘 승인 복구 스윕
   - 그래서 결과 승인 순간 런 수가 상한을 넘을 수 있다(의도). 넘는 폭은 그 사용자의 결과 승인 대기 런 수로 묶이고, 그 런들은 살아 있는 프리뷰를 붙들고 있어(프리뷰가 회수되면 #380 스윕이 5분 안에 닫는다) `max-live-previews` 를 넘지 않는다 — 최악 런 2 + 3
+- **서버 전체 상한(#624)**: 사용자별 상한과 별도로 `qeploy.limits.global.*`(env `QEPLOY_LIMITS_GLOBAL_*`, 1 미만이면 기동을 멈춘다)가 모든 사용자의 합을 묶는다. 사용자별 상한을 먼저 보고, 그다음 서버 전체를 본다
+
+  | 상한 | 기본 | 세는 것 | 넘으면 |
+  |---|---|---|---|
+  | `max-live-previews` | 4 | 모든 사용자의 `ACTIVE`·`PROVISIONING` 프리뷰 세션 | 위 프리뷰 상한과 같은 두 곳에서 건다. `POST /projects/{projectId}/preview-session` → `429 PREVIEW_CAPACITY_EXCEEDED`, CODE 스텝 → 태스크 `FAILED` + 같은 문장 `TASK_FAILED` |
+  | `max-coding-agent-containers` | 2 | 동시에 도는 코딩 에이전트(`CLAUDE_CODE`·`CODEX`) 실행. 이 서버 프로세스 기준 | CODE 스텝에서만 돈다 → 태스크 `FAILED` + `TASK_FAILED`(코드 `CODING_AGENT_CAPACITY_EXCEEDED` 는 로그에만 남는다). 기다리지 않고 바로 거절하며, 작업 공간을 꺼내기 전이라 아무것도 바뀌지 않았다. 자리는 에이전트 컨테이너가 끝나면 바로 돌려준다(되돌려 넣기·의존성 재설치는 세지 않는다) |
+
+  - 서버가 찼으면 끝난(DONE·CANCELLED) 작업의 프리뷰를 **사용자와 상관없이** 오래 안 본 순서로 닫아 자리를 만든다. 닫지 않는 것은 위와 같다(프로젝트 프리뷰, 진행 중·결과 승인 대기·실패 작업). 그래도 없을 때만 거절한다
+  - 코드를 나눈 이유: `PREVIEW_LIMIT_EXCEEDED` 를 받은 FE 는 "쓰지 않는 프리뷰를 닫으면 자리가 생깁니다" 를 붙이는데, 서버 전체 상한은 그 사용자가 아무것도 띄우지 않았어도 걸린다
+  - 메시지에 서버 전체 수는 싣지 않는다(다른 사용자의 활동이다)
+  - 기본값은 #614 의 잠정 사양(RAM 8 GiB)에 맞췄다. 메모리 상한 기준 프리뷰 4 × 1 GiB(JAVA_FULLSTACK 2 GiB) + 코딩 에이전트 2 × 2 GiB
 - 자리 만들기로 닫힌 프리뷰는 TTL 만료와 같은 `EXPIRED` 다: `POST /preview-sessions/{id}/access` 는 `409 CONFLICT`("종료된 프리뷰입니다. 프리뷰를 다시 띄워 주세요." — 준비 중이면 "아직 준비 중인 프리뷰입니다. 준비가 끝나면 다시 열어 주세요."), `GET /preview-sessions/{id}/status` 는 200 `sessionStatus=EXPIRED`·`containerRunning=false`, 이미 열린 iframe 의 다음 문서 요청은 게이트웨이 404
 
 ## 3. Auth API
@@ -178,6 +189,10 @@ redirect 대상은 `{프론트 redirect URL}/auth/app-callback`이며 `error` �
 | Method | Path | 기능 |
 |---|---|---|
 | GET | `/api/v1/users/me` | 로그인 사용자 프로필과 GitHub App/Token 상태 조회 |
+| GET | `/api/v1/users/me/withdrawal` | 탈퇴를 막는 자원이 있는지 조회(#613, §4.2) |
+| DELETE | `/api/v1/users/me` | 회원 탈퇴(#613, §4.2). 브라우저 로그인 전용 — PAT 는 403 |
+
+### 4.1 내 프로필
 
 주요 응답 필드:
 
@@ -190,6 +205,97 @@ redirect 대상은 `{프론트 redirect URL}/auth/app-callback`이며 `error` �
 - `githubAppRefreshTokenExpiresAt`
 
 현재 `/api/v1/me` 또는 `/api/v1/me/github-connection` 경로는 없다. 프론트는 `/api/v1/users/me`를 사용해야 한다.
+
+### 4.2 회원 탈퇴 (Issue #613)
+
+`UserWithdrawalController` → `UserWithdrawalFacade` → `UserWithdrawalService`(`withdrawal` 패키지). 응답은 `ApiResponse<T>` 다.
+
+#### 탈퇴 가능 여부 — `GET /api/v1/users/me/withdrawal`
+
+탈퇴 화면을 열 때 부른다. 순수 DB 조회라 몇 번을 불러도 된다. PAT 로도 읽힌다(GET).
+
+```json
+{
+  "status": 200,
+  "code": "SUCCESS",
+  "message": "요청이 성공적으로 처리되었습니다",
+  "data": {
+    "withdrawable": false,
+    "liveResources": [
+      { "type": "SERVER", "id": 3, "projectId": 11, "label": "i-0abc", "status": "RUNNING" }
+    ]
+  }
+}
+```
+
+- `withdrawable` 은 `liveResources` 가 비었는지와 같다
+- `liveResources[]` — `type`, `id`(종류별 Qeploy 식별자), `projectId`(없으면 `null`), `label`(사람이 알아볼 이름, 없으면 `null`), `status`(Qeploy 가 기록한 상태). 순서는 종류별(아래 표 순서) 다음 id 순이다
+- **삭제한 프로젝트의 자원도 센다.** 화면에서 사라졌어도 사용자 AWS 의 과금은 계속되고, 탈퇴하면 Qeploy 에서 그것을 볼 길이 사라진다(#595 와 같은 이유)
+
+| `type` | 무엇 | 남은 것으로 보는 조건 | `id` | `label` | 정리하는 법 |
+|---|---|---|---|---|---|
+| `SERVER` | EC2 인스턴스(EIP 포함) | `QUEUED`·`BUILDING`·`PROVISIONING`·`RUNNING`, 또는 `TERMINATED` 가 아닌데 인스턴스·EIP 가 기록돼 있음. 승인 대기(`PENDING`)와 인스턴스 없이 실패한 것은 세지 않는다 | `serverId` | 인스턴스 id(없으면 공개 호스트) | `POST /servers/{id}/terminate`(§19). 삭제한 프로젝트 것도 된다 |
+| `DATABASE` | RDS·EC2 위 Docker DB | 방식 `RDS`·`DOCKER` 이고 `PENDING`·`PROVISIONING`·`READY`. 프리뷰 테스트 DB(`LOCAL`)는 Qeploy 호스트의 것이라 세지 않는다(탈퇴가 직접 지운다) | `databaseId` | `RDS MYSQL` 처럼 방식과 엔진 | `DELETE /databases/{id}`(§19). 삭제한 프로젝트 것도 된다 |
+| `CDN` | S3 HTTPS 도메인의 CloudFront 배포 | CloudFront 배포 id 가 기록된 도메인 | `domainId` | 도메인 이름 | `DELETE /domains/{id}`(§11). 해제하면 `CDN_DELETION` 으로 바뀐다. ⚠️ **삭제한 프로젝트의 도메인은 해제 API 가 404 라 정리할 길이 없다** — 아래 "남은 것" |
+| `CDN_DELETION` | 끝나지 않은 CloudFront·인증서 정리 | `cdn_deletions` 에 남은 행. 클라우드 연결이 지워지면 마무리할 수 없어서 막는다 | 정리 작업 번호 | 호스트 이름 | 기다린다. `CdnDeletionReaper` 가 60초마다 disable → Deployed 대기 → delete 를 이어 간다(CloudFront 비활성화에 수 분~수십 분). 실패해도 다음 주기에 다시 하므로, AWS 자격이 상했으면 자격을 고치면(§12) 이어진다. `projectId` 는 항상 `null`, `status` 는 항상 `PENDING` |
+| `DEPLOYMENT` | 대기·진행 중인 배포 | `PENDING`·`IN_PROGRESS` | 배포 이력 id(`deploymentId`) | 배포 제목 | 기다린다. 워커가 이미 집어 간 배포는 행을 지워도 멈추지 않고 사용자 AWS 에 S3 버킷 같은 자원을 만든 뒤에야 끝나기 때문에 막는다. 결과 웹훅을 놓쳐 멈춘 배포는 `StuckDeploymentRecoveryWorker` 가 GitHub 에 물어 닫고, 판정을 못 얻으면 120분 뒤 닫는다 |
+
+#### 탈퇴 — `DELETE /api/v1/users/me`
+
+본문 없음. 처리 순서(`UserWithdrawalFacade`):
+
+1. **살아 있는 자원을 본다.** 있으면 `409 WITHDRAWAL_BLOCKED` 로 돌려보내고 **아무것도 건드리지 않는다**(작업 취소·프리뷰 정리도 하지 않는다)
+2. **끝나지 않은 에이전트 런을 취소한다**(`DONE`·`FAILED`·`CANCELLED` 가 아닌 것). 행을 지운 뒤에는 할 수 없다 — 실행기는 단계마다 취소 여부를 읽는데 런 행이 없으면 "취소되지 않음" 으로 읽고 다음 단계로 간다
+3. **컨테이너를 지운다.** 라벨 `qeploy.userId=<회원 번호>` 가 붙은 프리뷰·빌드 컨테이너와, 라벨이 없는 프리뷰 테스트 DB 컨테이너(`provisioned_databases` 의 `LOCAL` 행에서 찾는다)
+4. **한 트랜잭션에서**: 사용자 행을 잠그고 → 살아 있는 자원을 다시 보고(그 사이 생겼으면 409, 전부 되돌린다) → 데이터를 지우고 → **이 요청의 access 토큰 jti 를 블랙리스트에 넣는다.** refresh 토큰은 데이터 삭제에 포함된다
+5. **컨테이너를 한 번 더 지운다** — 2~4 사이에 실행기가 띄운 것
+6. **감사 기록 `USER_WITHDRAWN`(범주 `ACCOUNT`) 한 줄을 남긴다** — 회원 번호만, 나머지 식별자는 비운다. 행 삭제가 그 사용자의 감사 기록까지 지우므로 커밋 뒤에 쓴다(§15.2)
+
+3·5 의 도커 정리는 최선 노력이다. 도커에 닿지 못해도 탈퇴는 진행하고, 운영자가 지울 수 있게 회원 번호와 컨테이너 id 를 WARN 로그로 남긴다(`[Withdrawal] ...`). 남은 컨테이너는 게이트웨이가 찾을 세션 행이 없어 밖에서 닿지 않는다.
+
+**지우는 것**(`UserWithdrawalStore.STEPS` — FK 순서. 스키마의 새 테이블이 사용자·프로젝트를 가리키는데 목록에 없으면 `UserWithdrawalCoverageTest` 가 실패한다):
+
+- 사용자 행, 프로젝트(소프트 삭제분 포함)와 그 하위: 배포 이력·실패 분석, 변경, 승인, 환경변수와 이력, 도메인 기록, 인프라 설정과 이력, 예산·승인 정책·프리뷰 런타임 설정, 서버·DB 프로비저닝 기록
+- 대화·메시지, 에이전트 런과 이벤트, 서버 push 기록, 프리뷰 세션
+- 클라우드 연결과 검증 작업, CloudFront 정리 큐, AI 키, PAT, refresh 토큰
+- FK 가 없는 `audit_logs`·`llm_usage` 는 **익명화하지 않고 지운다**(`resource_id`·`detail` 에 저장소 이름 같은 식별자가 실린다). `webhook_deliveries` 는 그 사용자 프로젝트의 저장소 이름(`repository.full_name`)으로 찾아 지운다
+
+**지우지 않는 것**: 사용자 GitHub 저장소와 AWS 계정의 자원(사용자 소유 — 처리방침 4항), GitHub App 설치(사용자가 GitHub 의 Settings → Applications → Installed GitHub Apps 에서 직접 해제한다. 해제 전까지 그 저장소의 웹훅은 계속 들어오며 7일 보존 정리로 지워진다).
+
+응답:
+
+| HTTP | `code` | 언제 |
+|---|---|---|
+| 200 | `SUCCESS` | 탈퇴했다(본문 `data` 없음). 이미 탈퇴한 사용자가 다시 불러도 200 이다(아무것도 하지 않는다) |
+| 409 | `WITHDRAWAL_BLOCKED` | 살아 있는 자원이 있다. `data` 가 `GET /users/me/withdrawal` 과 같은 모양이다. 데이터는 지우지 않았고 로그인도 그대로다. 1단계에서 막혔으면 작업 취소·컨테이너 정리도 하지 않았다. 1단계와 4단계 사이에 자원이 생겨 4단계에서 막힌 드문 경우에는 2·3단계(런 취소·컨테이너 정리)가 이미 일어났다 |
+| 403 | `FORBIDDEN` | PAT 로 불렀다(아래) |
+| 401 | `UNAUTHORIZED` | 로그인하지 않았거나 토큰이 유효하지 않다(만료·폐기 포함 — 보안 필터의 진입점이 쓰므로 `INVALID_TOKEN` 이 아니다). 탈퇴에 쓴 토큰으로 다시 부르면 블랙리스트라 401 이다 |
+
+409 본문:
+
+```json
+{
+  "status": 409,
+  "code": "WITHDRAWAL_BLOCKED",
+  "message": "AWS 계정에 아직 정리하지 않은 자원이 1개 있어 탈퇴할 수 없습니다.",
+  "data": {
+    "withdrawable": false,
+    "liveResources": [
+      { "type": "SERVER", "id": 3, "projectId": 11, "label": "i-0abc", "status": "RUNNING" }
+    ]
+  }
+}
+```
+
+- **PAT 로는 탈퇴할 수 없다.** 경로가 PAT 쓰기 허용 목록(§18.3)에 없어 필터가 먼저 403 으로 막는다(본문 `{"code":"FORBIDDEN","message":"이 작업은 개인 액세스 토큰으로 할 수 없습니다. 웹에서 진행해주세요."}`). 목록이 잘못 넓어져도 컨트롤러가 `qp_` 토큰을 한 번 더 막는다("탈퇴는 개인 액세스 토큰으로 할 수 없습니다. 웹에서 진행해주세요.")
+- **성공 뒤 클라이언트는 로그아웃을 부르지 않는다** — access 토큰은 이미 폐기됐고 refresh 토큰은 지워졌다. 로컬 저장소만 비운다
+- 다른 기기에서 쓰던 access 토큰은 jti 를 모르니 폐기하지 못하고 만료(기본 1시간, `JWT_EXPIRATION_MS`)까지 형식상 유효하다. 사용자 행이 없어 할 수 있는 일은 없다. refresh 는 행이 없어 401 이다
+- 같은 GitHub 계정으로 다시 로그인하면 **새 회원 번호의 새 사용자**로 시작한다(이전 데이터와 이어지지 않는다)
+
+남은 것:
+
+- **삭제한 프로젝트에 CloudFront 도메인(`CDN`)이 남으면 사용자가 풀 길이 없다.** 프로젝트 삭제가 이 도메인을 정리하지 못한 경우이고(#595 는 서버·DB·배포만 막는다), 도메인 해제(`DELETE /domains/{id}`)는 삭제한 프로젝트면 404 다. AWS 콘솔에서 CloudFront 를 지워도 도메인 행이 남아 계속 막는다. 지금은 운영자가 처리한다. 남은 과제다
+- S3 정적 사이트 버킷은 세지 않는다. DB 에 버킷 기록이 없고, 사용자 소유이며 과금이 작다
 
 ---
 
@@ -343,6 +449,10 @@ Query `deleteMode`:
 - `PROJECT_AND_REPOSITORY`: GitHub 저장소 삭제 후 대화와 프로젝트 데이터 제거
 - 별칭: `PROJECT`(=`PROJECT_ONLY`), `PROJECT_WITH_REPOSITORY`(=`PROJECT_AND_REPOSITORY`). 그 외 값은 `400`. 저장소가 연결되지 않은 프로젝트에 `PROJECT_AND_REPOSITORY`를 쓰면 `409`.
 - 삭제가 커밋된 뒤 트랜잭션 밖에서 best-effort로 정리한다: 선택된 클라우드 연결이 있으면 프론트 S3 정적 사이트 버킷을 지우고, 프론트 S3 HTTPS 도메인(CloudFront+ACM, Cloudflare 레코드)의 정리를 큐에 넣는다. 정리가 실패해도 삭제는 되돌리지 않는다.
+- **사용자 AWS 에 살아 있는 자원이 있으면 지우지 않는다(#595).** 이 프로젝트의 서버(진행 중이거나, 종료되지 않았는데 인스턴스·EIP 가 기록됨) · RDS/Docker DB(생성 대기·생성 중·사용 중) · 대기·진행 중 배포가 하나라도 있으면 `409 PROJECT_DELETION_BLOCKED` 와 함께 `data` 에 `{ deletable: false, liveResources: [{ type, id, projectId, label, status }] }` 를 돌려준다. 판정은 회원 탈퇴(§4.2 `WITHDRAWAL_BLOCKED`)와 같은 조건(`LiveResourceQuery`)이고, CDN 은 위 정리가 맡으므로 보지 않는다. 함께 종료하지 않는다(되돌릴 수 없는 삭제를 한 번에 묶지 않는다)
+  - `PROJECT_AND_REPOSITORY` 도 GitHub 저장소를 지우기 **전에** 본다 — 막히면 저장소도 그대로다. 로컬 정리 트랜잭션에서 한 번 더 본다(확인 창을 띄운 사이 배포가 시작된 경우)
+  - 미리 보기: `GET /api/v1/projects/{projectId}/deletion` → `{ deletable, liveResources }`(같은 모양, DB 만 읽는다). 내 프로젝트가 아니거나 이미 삭제했으면 404
+  - 판정과 소프트 삭제 사이를 잠그지는 않는다. 그 사이 승인된 서버는 탈퇴 조회(`GET /users/me/withdrawal`)에 나오고 id 로 끌 수 있다
 
 ### 6.5 Overview 통합 데이터
 
@@ -380,7 +490,7 @@ Query `deleteMode`:
 필드는 4개 provider-중립 enum이다:
 
 - `deploymentArchitecture`: `SERVER` | `CONTAINER` | `SERVERLESS`
-- `computeTier`: `MICRO` | `SMALL` | `MEDIUM` | `LARGE`(구체적 인스턴스 타입 매핑은 아직 없음, EPIC 15 Cloud-Ops에서 결정 예정)
+- `computeTier`: `MICRO` | `SMALL` | `MEDIUM` | `LARGE`. AWS 서버 생성의 기본 인스턴스 유형이 된다: `MICRO`→`t3.micro`, `SMALL`→`t3.small`, `MEDIUM`→`t3.medium`, `LARGE`→`t3.large`(§19.2, #597). 반영 대기 중인 변경(`pendingChange`)은 쓰지 않고 적용된 값만 쓴다. GCP 매핑은 없다
 - `storageType`: `NONE` | `OBJECT_STORAGE`
 - `networkAccess`: `PUBLIC` | `PRIVATE`
 
@@ -446,7 +556,7 @@ Approval 승인/거절과의 연결(§14.3 참고):
 
 현재 한계:
 
-- 리소스별 세부 비용은 티어→구체 인스턴스 가격 매핑이 없는 정적 가정치다(§6.7의 `computeTier` 참고).
+- 리소스별 세부 비용은 정적 가정치다. AWS `SERVER` 의 컴퓨트 금액은 서버 생성이 등급을 인스턴스 유형으로 바꿀 때 쓰는 표와 같은 출처다(§6.7의 `computeTier`). 그 밖의 행(`CONTAINER`·`SERVERLESS`·GCP)은 Qeploy 가 아직 그 형태로 띄우지 않는 추정 전용 값이다. 실제 가격은 연결한 계정의 리전마다 다르며, 리전별 가격은 별도 과제다.
 - 예산 초과 시 알림(이메일/슬랙 등) 발송 채널은 없다. `budgetStatus` 필드 계산까지만 제공한다.
 - 오토스케일링/불필요 리소스 정리에 따른 비용 최적화(BI-148~151)는 범위 밖이다.
 
@@ -578,6 +688,19 @@ Base path: `/api/v1/projects/{projectId}/environment-variables`
 - `MessageResponse.kind`(nullable, V58): 어시스턴트 줄의 종류. 화면이 본문 문자열로 의미를 추론하지 않도록 서버가 붙인다. `AGENT_RESULT` · `TASK_PROGRESS` · `APPROVAL_REQUESTED` · `INPUT_REQUIRED` · `CLARIFICATION_ANSWER` · `TASK_FAILED` · `TASK_CANCELLED` · `TASK_CLOSED`(#461: 작업은 `DONE`인데 시스템이 마무리함. 예: 저장소 연결을 묻는 동안 프리뷰가 정리돼 연결하지 못하고 끝남. 취소처럼 그리지 말 것). 사용자 메시지와 도입 이전 줄은 `null`이다. **모르는 값이 오면 평범한 어시스턴트 줄로 그린다** — 종류는 늘어난다.
 - `GET messages`는 생성순(오래된 것부터)이고 `limit` 기본 500·최대 1000이다. 더 남아 있으면 응답 헤더 `X-Qeploy-Next-Cursor`가 붙으며, 그 값을 `after`로 넘기면 그 메시지보다 뒤의 것을 받는다. 헤더가 없으면 마지막 페이지다. 숫자가 아닌 커서는 `400`.
 - V66(#405): #391 이전 승인 메시지에 박혀 있던 죽은 `- preview: https://…` 줄을 이력에서 지웠다(그 줄만 지우고 주변 줄은 유지).
+- **프리뷰에서 짚은 곳(#575, V78)**: 요청에 `pins`(선택, 5개까지 — 순서대로 ①~⑤)를 넣을 수 있다. 하나는 `{result, scope?}` 이고 `result` 는 프리뷰 문서의 짚기 브리지가 낸 결과 그대로다(설계 `docs/device-preview-share-design.md` §16.4).
+  - 서버가 기기 공유 짚기와 같은 검사(`PinResultSanitizer`)로 다시 만든다. 형식이 틀린 것이 하나라도 있거나 6개 이상이면 **400** 이고, 메시지도 태스크도 남지 않는다. 브리지가 내지 않는 `sourceHints`·컴포넌트 `file`·`line` 은 버린다.
+  - `scope` 는 사람이 고른 범위 사다리 칸이다. 사다리 밖이면 결과의 기본 칸(`defaultScope`)이다. `peers: true` 는 고른 칸에 같은 것(`peers`)이 있을 때만 "같은 것 모두" 로 저장된다(#694 PR-6).
+  - 응답과 `GET messages` 의 `pins: [{position, label}]` 가 말풍선 칩이다(짚은 곳이 없으면 `[]`). 짚기 기술 본문은 싣지 않는다.
+  - 계획(Decision)에는 지금 요청에만 "## 프리뷰에서 짚은 곳" 블록 전체가, 지난 요청에는 "(프리뷰에서 N곳 짚음)" 한 줄이 붙는다. CODE 단계에는 계획이 쓴 지시 뒤에 같은 블록이 붙는다. 화면에서 읽은 글은 그 블록의 펜스 안에만 있다.
+
+```json
+{
+  "content": "이 버튼을 더 크게",
+  "aiProvider": "CLAUDE_CODE",
+  "pins": [{ "result": { "probeId": "p1", "ok": true, "point": {"x": 0.317, "y": 0.234}, "element": {"type": "button", "text": "저장", "selector": "#profile > button.save", "bounds": {"x": 0.28, "y": 0.2, "w": 0.07, "h": 0.06}}, "scopes": ["…"], "defaultScope": 0 }, "scope": 1 }]
+}
+```
 
 휴지통/삭제 정책 (코드 실측, `ChatTrashPolicy`/`ChatTrashCleanupScheduler`):
 
@@ -602,6 +725,8 @@ Base path: `/api/v1/agent`
 |---|---|---|
 | POST | `/decision` | 자연어를 분류하고 비동기 Agent task 시작 |
 | GET | `/ai-providers` | 지정 가능한 AI 제공자·모델 목록(§9.6) |
+| GET | `/skills` | 코딩 에이전트 기본 스킬 설정 조회(§9.7) |
+| PUT | `/skills` | 코딩 에이전트 기본 스킬 켜기/끄기 `{"enabled": false}`(§9.7) |
 | GET | `/tasks/{taskId}` | task 상태 폴링 |
 | GET | `/conversations/{conversationId}/active-task` | 대화의 진행/대기 중(비-terminal) 태스크 `{taskId, status}`. 없으면 `204`. 새로고침 후 되묻기 폼·진행 상태 복구용 |
 | POST | `/tasks/{taskId}/input` | `WAITING_INPUT` task에 값 제출. `204`, 대기 상태가 아니면 `409`, 없거나 대기 만료면 `404` |
@@ -670,7 +795,7 @@ Base path: `/api/v1/agent`
 
 | Method | Path | 기능 |
 |---|---|---|
-| GET | `/api/v1/agent/tasks/{taskId}/events?afterEventId={id}` | event ID 기반 polling(`afterEventId` 기본 0, 시간순). `type`은 생명주기(CREATED/QUEUED/STARTED/COMPLETED/FAILED/CANCELLED/WAITING_APPROVAL/WAITING_INPUT/WAITING_RESULT_APPROVAL/REPLANNED/INPUT_RECEIVED/RETRY_QUEUED)와 스텝(STEP_STARTED/STEP_COMPLETED). 스텝 이벤트만 `stepIndex`·`stepTotal`·`agentType`을 싣는다. 모르는 type은 무시 |
+| GET | `/api/v1/agent/tasks/{taskId}/events?afterEventId={id}` | event ID 기반 polling(`afterEventId` 기본 0, 시간순). `type`은 생명주기(CREATED/QUEUED/STARTED/COMPLETED/FAILED/CANCELLED/WAITING_APPROVAL/WAITING_INPUT/WAITING_RESULT_APPROVAL/REPLANNED/INPUT_RECEIVED/RETRY_QUEUED)와 스텝(STEP_STARTED/STEP_COMPLETED), 코딩 에이전트(Claude Code·Codex)가 도는 동안 한 일(CODING_READ/CODING_EDIT/CODING_DELETE/CODING_COMMAND/CODING_SEARCH/CODING_MESSAGE, 실행당 60줄을 넘으면 CODING_MORE 한 번, 끝난 뒤 PREVIEW_STARTING — #600). 스텝 이벤트와 한 일 이벤트만 `stepIndex`·`stepTotal`·`agentType`을 싣는다(한 일은 지금 단계 값). 한 일의 `message` 는 "파일 고치기 · styles.css" 처럼 화면에 그대로 쓰는 한 줄 — 파일 내용·명령 출력은 싣지 않는다. 모르는 type은 무시 |
 | GET | `/api/v1/agent/tasks/{taskId}/events/stream` | 영속 이벤트 SSE. 여는 즉시 주석 프레임 `:hb` 를 쓰고 유휴 시 15초마다 반복한다(#370 — 이것이 없으면 보낼 이벤트가 없는 재연결이 응답 헤더를 못 내보내 프록시에 끊긴다). `data:` 가 없으므로 이벤트가 아니다 |
 | POST | `/api/v1/agent/tasks/{taskId}/retry` | 실패 task 수동 재시도. 성공 `202`. FAILED가 아니거나, attempt가 소진됐거나, PENDING 승인이 남았거나(`pendingApprovalId` non-null — 먼저 그 승인을 처리해야 함), 없는·남의 task면 모두 `409`(404가 아니다). 재시도할 수 있는데 동시 런 상한이면 `429 ACTIVE_RUN_LIMIT_EXCEEDED`(§2.6). `retryable:true`일 때만 호출할 것 |
 
@@ -743,7 +868,7 @@ main에 merge되어도 라이브 사이트는 자동으로 바뀌지 않는다 �
 - **거절**: `POST /approvals/{approvalId}/reject` → `Change`가 `REJECTED`로 전환(merge 없음) → task `CANCELLED`. 본문 `{ "option": "KEEP" | "REVERT" }`(선택, 없으면 `KEEP`, #532)로 preview를 어떻게 둘지 고른다.
   - `KEEP`: 거절된 커밋은 `preview` 브랜치에서 지우지 않는다(**누적 시맨틱**) — 다음 작업은 그 위에 이어서 커밋되고, 다음 RESULT 승인은 그 시점 `preview` 브랜치 전체 상태를 main에 반영한다(거절분이 함께 반영될 수 있음).
   - `REVERT`: 승인 상태를 바꾸기 **전에** preview에 "main과 같은 내용"의 커밋을 하나 올린다(강제 push 아님. 부모는 이전 preview와 main 둘이라 이후 `main...preview` 비교가 빈다). 메시지 `revert: preview 를 main 상태로 되돌림 (approval <id>)`. 이미 같으면 올리지 않는다. 서버 측 git 플래그가 꺼진 환경이면 `409 RESULT_REVERT_UNAVAILABLE`, 올리지 못하면 `502 RESULT_REVERT_FAILED` — 둘 다 승인은 PENDING 그대로다.
-- **반영 범위**: `GET /approvals/{approvalId}/result-scope`(#532) — 승인하면 main에 실제로 들어갈 범위(`main...preview`)를 서버가 계산한다. 이번 작업 외의 변경(다른 작업·이전에 거절한 작업·직접 올린 커밋)이 섞였는지를 가린다. "이번 작업의 커밋"·"거절 REVERT 커밋"은 서버가 push 하며 남긴 기록(`server_pushed_commits`, V70)과 sha 가 맞을 때만 인정하고, 커밋 메시지의 `Qeploy Agent task <taskId>`는 다른 작업·거절된 작업으로 분류할 때만 쓴다(메시지는 누구나 꾸밀 수 있다). 결정할 때(승인 merge 직전·거절 직전) 계산한 범위를 `project_changes.decided_scope`에 남기고, 결정 뒤에는 다시 계산하지 않고 그것을 돌려준다. 응답 모양은 §14.3.
+- **반영 범위**: `GET /approvals/{approvalId}/result-scope`(#532) — 승인하면 main에 실제로 들어갈 범위(`main...preview`)를 서버가 계산한다. 이번 작업 외의 변경(다른 작업·이전에 거절한 작업·직접 올린 커밋)이 섞였는지를 가린다. "이번 작업의 커밋"·"거절 REVERT 커밋"은 서버가 push 하며 남긴 기록(`server_pushed_commits`, V70)과 sha 가 맞을 때만 인정하고, 커밋 메시지의 태스크 id(마지막 줄 트레일러 `Qeploy-Task: <taskId>`, #599 이전 커밋은 제목의 `Qeploy Agent task <taskId>`)는 다른 작업·거절된 작업으로 분류할 때만 쓴다(메시지는 누구나 꾸밀 수 있다). 결정할 때(승인 merge 직전·거절 직전) 계산한 범위를 `project_changes.decided_scope`에 남기고, 결정 뒤에는 다시 계산하지 않고 그것을 돌려준다. 응답 모양은 §14.3.
 
 `GET /projects/{projectId}/changes` 응답 상태값에 `MERGED`/`REJECTED`가 추가되었다(기존 `PREVIEW_READY`/`DEPLOYED`에 더해). `MERGED` 항목은 `approvalId`/`prNumber`/`mergeCommitSha`/`mergedAt`을 포함한다.
 
@@ -772,6 +897,27 @@ main에 merge되어도 라이브 사이트는 자동으로 바뀌지 않는다 �
 - 코딩 에이전트는 `models: []`·`defaultModel: null`이다 — 코드 생성 단계의 모델을 벤더 CLI가 정하므로 고를 것이 없다. 빈 목록이 정직한 답이고, 플레이스홀더를 넣으면 아무것도 바꾸지 않는 선택지를 그리게 된다.
 - **API 키는 어떤 필드로도 나가지 않는다.** 모델 카탈로그는 배포 설정(`qeploy.ai.*`)에서 오고 비밀이 아니다.
 
+### 9.7 코딩 에이전트 기본 스킬 (Issue #725)
+
+`GET /api/v1/agent/skills` · `PUT /api/v1/agent/skills` — 사용자 키로 도는 코딩 에이전트(`CLAUDE_CODE`·`CODEX`)에 기본으로 붙이는 스킬과 그 스위치. 응답은 다른 API 와 같이 **공통 envelope** 의 `data` 에 담긴다(`GET /agent/ai-providers` 와 같은 방식).
+
+```json
+{"status": 200, "code": "SUCCESS", "message": "...",
+ "data": {
+  "enabled": true,
+  "appliesTo": ["CLAUDE_CODE", "CODEX"],
+  "skills": [
+   {"name": "frontend-design", "summary": "주제에 맞는 색·글꼴·배치를 먼저 정하고, 흔한 AI 티 나는 디자인을 피하게 합니다", "source": "anthropics/skills", "sourceUrl": "https://github.com/anthropics/skills/tree/41bbe19d1a1a7eaab5e7bb9050a417e5c6cffc8f/skills/frontend-design", "license": "Apache-2.0"},
+   {"name": "qeploy-web-quality", "summary": "한국어 줄바꿈, 카드 단추 줄맞춤, 360~1440px 화면, 실제로 동작하는 단추를 끝내기 전에 점검하게 합니다", "source": "Qeploy", "sourceUrl": null, "license": "Qeploy"}
+  ]}}
+```
+
+- **기본은 켜짐이다.** 한 번도 바꾸지 않은 사용자는 행이 없고 `enabled: true` 다(`coding_agent_preferences`, V79). `GET` 은 행을 만들지 않는다.
+- `PUT` 본문은 `{"enabled": false}` 한 칸이다. `enabled` 가 없거나 `null`·불리언이 아니거나 본문이 없으면 `400` 이고 아무것도 바뀌지 않는다. 응답은 `GET` 과 같은 모양(`data` 에 바꾼 값)이다. 미인증은 `401`. PAT 로는 `GET` 만 된다 — `PUT` 은 PAT 쓰기 허용 목록(§18.3)에 없어 `403` 이다.
+- `skills` 는 끈 상태에서도 같은 목록을 준다(켜면 무엇이 붙는지 보여 주려고). 스킬 본문은 싣지 않는다. `sourceUrl` 은 Qeploy 가 쓴 스킬이면 `null` 이다(키는 있다).
+- 적용 범위: 다음 코딩 에이전트 실행부터. 이미 도는 작업에는 영향이 없다. API 루프(`ANTHROPIC`·`OPENAI`·`GLM`)에는 붙지 않는다(`appliesTo`).
+- 켜져 있으면 실행 컨테이너에 스킬 파일이 들어가고 프롬프트에 "읽고 따르라" 는 안내가 붙는다(Claude Code 는 파일 경로와 Read 허용까지, Codex 는 스킬 이름만). 끄면 파일·Read 허용·안내가 모두 없다. 어떻게 붙는지는 `docs/byok-coding-agent-design.md` "기본 스킬" 절.
+
 ---
 
 ## 10. Deployment API
@@ -780,7 +926,7 @@ main에 merge되어도 라이브 사이트는 자동으로 바뀌지 않는다 �
 |---|---|---|
 | POST | `/api/v1/projects/{projectId}/deployments` | 프론트 배포 시작. 프로젝트 `frontendHostingType`(`GITHUB_PAGES` / `S3` / `EC2`)을 따른다 |
 | GET | `/api/v1/deployments/{deploymentId}` | 배포 상태와 GitHub Actions 상태 조회 |
-| GET | `/api/v1/projects/{projectId}/deployments` | 배포 이력 목록 |
+| GET | `/api/v1/projects/{projectId}/deployments` | 배포 이력 목록(최신순 — 요청 시각, 같으면 이력 id 큰 것 먼저. `limit` 기본·최대 200. 더 있으면 `X-Qeploy-Next-Cursor` 헤더, `after`로 넘기면 그보다 먼저 요청된 이력. 숫자가 아닌 커서는 `400`, 다른 프로젝트의 이력 id 는 빈 배열. #625 전에는 전량이었다) |
 | GET | `/api/v1/projects/{projectId}/versions` | 배포 이력을 버전별로 묶어 조회 |
 | GET | `/api/v1/projects/{projectId}/deployment-candidates` | LIVE 버전 재배포 후보 조회 |
 | GET | `/api/v1/deployments/{deploymentId}/logs` | GitHub Actions job/step/log 조회 |
@@ -1009,7 +1155,7 @@ main에 merge되어도 라이브 사이트는 자동으로 바뀌지 않는다 �
 
 - **AWS 연결은 실제 리소스 생성에 쓰인다.** 프로젝트에 선택된(§6.6) `CONNECTED` 연결로 EC2 서버·RDS/EC2 DB(§19), S3 프론트 배포(§10.1), S3 프론트 HTTPS(CloudFront+ACM, §11)를 만든다.
 - GCP 연결은 검증(`CONNECTED` 판정)까지만 있고 실제 배포 경로는 없다.
-- §6.7 인프라 설정(desired state)은 프로비저닝에 쓰이지 않는다. 서버 인스턴스 타입은 `POST /servers` 요청값(기본 `t3.micro`)으로 정해진다.
+- §6.7 인프라 설정 중 `computeTier` 만 프로비저닝에 쓰인다. `POST /servers` 에서 `instanceType` 을 생략하면 그 등급의 인스턴스로 띄운다(§19.2). 아키텍처·스토리지·네트워크 설정은 비용 추정에만 쓰인다.
 - IaC plan/apply, 오토스케일링/로드밸런서 설정 API 는 없다.
 
 ---
@@ -1036,7 +1182,7 @@ POST /conversations/{conversationId}/messages
 GET  /conversations/{conversationId}/messages
 ```
 
-메시지 `POST`는 PENDING task의 `taskId`를 즉시 돌려주고, 계획 수립은 백그라운드에서 사용자 발화만으로 진행된다. FE는 그 `taskId`로 SSE(`GET /agent/tasks/{taskId}/events/stream`)를 열어 진행을 받는다. 필요한 승인을 거쳐 Agent가 실행되며, 승인 대기/질문/결과/오류는 `kind`가 붙은 ASSISTANT 메시지로 저장된다(§8, §9 참고).
+메시지 `POST`는 PENDING task의 `taskId`를 즉시 돌려주고, 계획 수립은 백그라운드에서 사용자 발화만으로 진행된다. 프리뷰에서 짚은 곳(`pins`, #575)이 있으면 계획·CODE 에 데이터로 붙는다(§8). FE는 그 `taskId`로 SSE(`GET /agent/tasks/{taskId}/events/stream`)를 열어 진행을 받는다. 필요한 승인을 거쳐 Agent가 실행되며, 승인 대기/질문/결과/오류는 `kind`가 붙은 ASSISTANT 메시지로 저장된다(§8, §9 참고).
 
 ### 13.3 Agent 직접 호출
 
@@ -1046,19 +1192,52 @@ GET  /agent/tasks/{taskId}
 GET  /agent/conversations/{conversationId}/active-task   # 새로고침 후 진행 태스크 복구(없으면 204)
 POST /agent/tasks/{taskId}/input
 DELETE /agent/tasks/{taskId}
-DELETE /agent/session
+DELETE /agent/session                             # 열린 프리뷰 모두 닫기 → 200 {closed, kept}. 작업이 쓰는 프리뷰는 남김(§13.4) / 404 없음 / 409 PREVIEW_IN_USE(전부 잠김)
 ```
 
 ### 13.4 Preview 운영
 
 ```text
+GET  /preview-sessions                           # 내 살아 있는 프리뷰 목록(#651) — {maxLivePreviews, items[…, closable, closeBlockedReason]}. 오래 안 본 순, Docker 조회 없음
 GET  /projects/{projectId}/preview-session      # 프로젝트의 현재 프리뷰(없으면 204)
-POST /projects/{projectId}/preview-session      # 프리뷰 띄우기(200 연결 / 202 준비 시작 / 409 저장소 미연결 / 429 프리뷰 상한(§2.6) / 503 Docker). ?force=true 는 기존 세션을 닫고 항상 새로 빌드(202)
+POST /projects/{projectId}/preview-session      # 프리뷰 띄우기(200 연결 / 202 준비 시작 / 409 저장소 미연결 / 429 프리뷰 상한(§2.6) / 503 Docker). ?force=true 는 기존 세션을 닫고 항상 새로 빌드(202). 작업이 쓰는 프리뷰가 있으면 409 PREVIEW_IN_USE(아무것도 버리지 않음)
 POST /preview-sessions/{sessionId}/access       # 열람 권한 발급 — iframe 표시 직전 필수(404 없음·타유저 / 409 종료·준비중)
 GET  /preview-sessions/{sessionId}/status
 GET  /preview-sessions/{sessionId}/logs
-DELETE /preview-sessions/{sessionId}
+DELETE /preview-sessions/{sessionId}            # 204 / 404 없음·타유저·이미 닫힘 / 409 PREVIEW_IN_USE
 ```
+
+**짚기 브리지(#575).** 게이트웨이는 프리뷰 HTML 문서 head 에 경로 shim 다음으로 짚기 브리지(`src/main/resources/preview/pin-bridge.js`)를 넣는다. 부모 창이 `postMessage({qeploy:'pin', v:1, type:'hello'|'hover'|'probe'|'scroll', …}, '*')` 로 물으면 `ready`·`hit`·`result` 로 답한다(설계 §16.4). 부모가 아닌 창의 물음에는 답하지 않고, DOM 은 읽기만 한다. 끄려면 `qeploy.preview.pin-bridge-enabled=false`. 8MiB 가 넘는 문서는 재작성을 건너뛰므로 브리지도 없다.
+
+**내 프리뷰 목록(#651).** `GET /preview-sessions` 는 내 ACTIVE·PROVISIONING 세션을 `lastAccessedAt` 오름차순(상한 회수가 고르는 순서)으로 준다. 브라우저·PAT(READ) 모두 된다.
+
+```json
+{ "maxLivePreviews": 3,
+  "items": [ { "sessionId": "…", "status": "ACTIVE", "projectId": 12, "projectName": "…", "taskId": "…",
+               "taskStatus": "WAITING_RESULT_APPROVAL", "closable": false, "closeBlockedReason": "WAITING_RESULT_APPROVAL",
+               "lastAccessedAt": "…", "expiresAt": "…", "createdAt": "…" } ] }
+```
+
+- `maxLivePreviews` 는 사용자 상한이다. 서버 전체 수는 다른 사용자의 활동이라 내보내지 않는다
+- `taskId` null = 프로젝트 프리뷰. `taskStatus` 는 프로젝트 프리뷰이거나 런 행이 없으면 null. `projectName` 은 프로젝트 행을 찾지 못하면 null 이고(지운 프로젝트는 이름이 나온다) 항목은 남는다
+- `closable`·`closeBlockedReason` 은 아래 닫기 규칙과 같은 자리(`PreviewClosePolicy`)에서 계산한다. 이유는 막는 작업의 상태 이름이거나, 작업이 막지 않는 준비 중 세션이면 `PROVISIONING`(단건 닫기가 404 를 준다)이다
+- 열 주소(`accessToken`·`publicUrl`)와 컨테이너 정보는 싣지 않는다
+- **Docker 를 조회하지 않는다.** 읽기 전용 트랜잭션 하나에서 세 번 읽는다 — 세션(`(user_id, status)` 인덱스), 작업 상태(`agent_runs` PK IN, 상태만), 프로젝트 이름(PK IN). 그래서 컨테이너가 막 사라진 ACTIVE 행이 잠깐 보일 수 있고, 닫아도 해가 없다
+
+**사람이 닫는 세 경로의 규칙(#650).** 작업 프리뷰의 작업물은 컨테이너 안에만 있다(push 를 결과 승인 뒤로 미룬 작업은 컨테이너가 유일한 사본). 그래서 세 경로 모두 세션에 매달린 작업의 상태를 보고, 진행 중이거나 결정을 기다리는 작업의 프리뷰는 닫지 않는다. 규칙은 `PreviewClosePolicy` 한 곳에 있고, 상한 회수(§2.6)도 같은 자리를 쓴다.
+
+| 세션 | 사람이 닫기 | 상한 회수(저절로) |
+|---|---|---|
+| 프로젝트 프리뷰(`taskId` 없음) | 닫는다 | 닫지 않는다(사용자가 연 것) |
+| 런 행 없음 · `DONE` · `CANCELLED` | 닫는다 | 닫는다 |
+| `FAILED` | 닫는다. 빌드 실패 복구의 재시도가 이 컨테이너를 이어 쓰므로 닫으면 재시도가 처음부터다 | 닫지 않는다 |
+| 그 밖(`PENDING`·`WAITING_APPROVAL`·`QUEUED`·`RETRY_WAIT`·`RUNNING`·`WAITING_INPUT`·`WAITING_RESULT_APPROVAL`) | **409 `PREVIEW_IN_USE`** | 닫지 않는다 |
+
+- `DELETE /preview-sessions/{id}`: 잠겼으면 409. 준비 중(`PROVISIONING`)인 작업 세션도 같다. 준비 중인 프로젝트 프리뷰는 지금처럼 404
+- `POST /projects/{id}/preview-session?force=true`: 그 프로젝트에 잠긴 세션이 하나라도 있으면 409. 아무것도 버리지 않고 새로 띄우지도 않는다("버리고 새로 빌드"를 누른 사람은 다른 작업이 그 컨테이너를 쓰는지 모른다)
+- `DELETE /agent/session`: 닫을 수 있는 것만 닫고 잠긴 것은 남긴다. 응답이 204 에서 **200 `{ "closed": n, "kept": [ {sessionId, projectId, taskId, taskStatus} ] }`** 로 바뀌었다. 닫은 것이 0개이고 남긴 것만 있으면 409, 열린 프리뷰가 없으면 404
+- 409 메시지는 다음 행동을 적는다. 결과 승인 대기면 "결과 승인을 먼저 결정해 주세요", 그 밖이면 "작업이 끝나거나 작업을 취소한 뒤 닫을 수 있습니다"
+- 확인과 닫기 사이에 작업 상태가 바뀔 수 있다. 닫을 수 있는 상태에서 잠긴 상태로 가는 길은 실패한 작업의 재시도뿐이라(`DONE`·`CANCELLED` 는 끝난 상태) 런 행을 잠그지 않는다 — 잠근 채 컨테이너를 지우면 그 잠금이 수 초 걸린다
 
 프리뷰 세션은 두 경로로 만들어진다(Issue #94).
 
@@ -1069,7 +1248,14 @@ DELETE /preview-sessions/{sessionId}
 
 게이트웨이(`GET /api/v1/previews/{sessionId}/{accessToken}/**`)는 URL만으로 열리지 않는다(Issue #77). `POST /preview-sessions/{sessionId}/access`가 소유자를 확인하고 `HttpOnly` 소유권 쿠키(`Path=/api/v1/previews/{sessionId}/`)를 `Set-Cookie`로 내려주며, 문서 탐색(`Sec-Fetch-Dest`가 document/iframe/frame/embed/object이거나 헤더 없음)을 쿠키 없이 하면 **401**이다. JS/CSS/이미지 같은 서브리소스는 회전된 accessToken URL만으로 통과한다(#108 — sandbox 문서는 서브리소스에 쿠키를 싣지 않는다)(`qeploy.preview.require-access-cookie`, 기본 true, dev 프로필 기본 false). 이 호출은 accessToken을 **회전**시키므로 응답 `{ sessionId, previewUrl, expiresAt }`의 `previewUrl`만 유효하고, 이전에 발급된 주소는 즉시 404가 된다.
 
-게이트웨이 응답 코드: 세션 없음·토큰 불일치 `404` / 문서 탐색에 쿠키 없음 `401` / 요청 본문 10 MiB 초과 `413` / 본문을 끝까지 못 읽음 `400` / 안쪽 앱에 닿지 못함 `502`(일시 실패가 아니면 세션을 회수해, 다음 `GET /projects/{id}/preview-session`이 `204`가 된다). `Accept: text/event-stream` 요청은 스트리밍 프록시로 갈리고 `Last-Event-ID`를 전달한다(그 외 계약은 같다). 응답은 공통 envelope로 감싸지 않는다.
+게이트웨이 응답 코드: 세션 없음·토큰 불일치 `404` / 문서 탐색에 쿠키 없음 `401` / 요청 본문 10 MiB 초과 `413` / 본문을 끝까지 못 읽음 `400` / 안쪽 앱에 닿지 못함 `502`(일시 실패가 아니면 세션을 회수해, 다음 `GET /projects/{id}/preview-session`이 `204`가 된다. 단 작업이 끝나지 않은(`DONE`·`CANCELLED` 가 아닌) 작업 세션은 회수하지 않고 `502` 만 준다 — 작업물이 그 컨테이너에 있다, #678). `Accept: text/event-stream` 요청은 스트리밍 프록시로 갈리고 `Last-Event-ID`를 전달한다(그 외 계약은 같다). 응답은 공통 envelope로 감싸지 않는다.
+
+스트리밍 프록시(#624):
+
+- **스트림은 최대 5분**(`spring.mvc.async.request-timeout`, env `QEPLOY_PREVIEW_EVENT_STREAM_TIMEOUT`) 뒤에 서버가 정상 종료한다. EventSource 는 알아서 다시 연결하고 `Last-Event-ID` 를 실어 보낸다. 그 전에는 설정이 없어 톰캣 기본 30초에 끊겼고, 끊길 때마다 ERROR 로그가 남았다(실측)
+- **이벤트는 생기는 대로 흘러간다.** 그 전에는 Spring Framework 7.0.6 의 동작(스트리밍 본문이 받는 `OutputStream` 의 `flush()` 가 네트워크로 나가지 않음) 때문에 이벤트가 스트림이 끝날 때 한꺼번에 도착했다. 프록시가 이제 응답을 직접 비운다
+- **동시 스트림 상한** `qeploy.preview.event-stream.max-concurrent`(기본 100). 넘으면 **안쪽 앱에 연결하지 않고 `503`** 이다(EventSource 는 200 이 아닌 응답에는 다시 연결하지 않으므로, 페이지를 새로 열어야 한다). 이 값은 MVC 비동기 실행기 상한 `qeploy.web.async.max-concurrent`(기본 200)보다 작아야 하고, 기동 때 확인한다
+- 스트림은 가상 스레드(`mvc-async-*`)에서 돈다. 그 전에는 MVC 기본 실행기가 스트림마다 플랫폼 스레드를 새로 만들었다(상한 없음)
 
 ### 13.5 GitHub Pages 배포
 
@@ -1178,6 +1364,35 @@ POST /approvals/{approvalId}/reject   → 저장소를 만들지 않음. task는
 
 §9.5 참고.
 
+### 13.12 회원 탈퇴 (Issue #613)
+
+```text
+GET    /users/me/withdrawal   → withdrawable=false 면 liveResources 를 먼저 정리
+  POST   /servers/{id}/terminate   (SERVER)
+  DELETE /databases/{id}           (DATABASE)
+  DELETE /domains/{id}             (CDN → CDN_DELETION 으로 바뀐 뒤 몇 분~수십 분 기다림)
+  배포가 끝나기를 기다림           (DEPLOYMENT)
+GET    /users/me/withdrawal   → withdrawable=true
+DELETE /users/me              → 200. 로컬 토큰을 지운다(logout 은 부르지 않는다)
+                                409 WITHDRAWAL_BLOCKED 면 data.liveResources 로 다시 안내
+```
+
+§4.2 참고.
+
+### 13.13 프로젝트 삭제 (Issue #595)
+
+```text
+GET    /projects/{id}/deletion   → deletable=false 면 liveResources 를 먼저 정리
+  POST   /servers/{id}/terminate   (SERVER)
+  DELETE /databases/{id}           (DATABASE)
+  배포가 끝나기를 기다림           (DEPLOYMENT)
+GET    /projects/{id}/deletion   → deletable=true
+DELETE /projects/{id}?deleteMode=…  → 204
+                                409 PROJECT_DELETION_BLOCKED 면 data.liveResources 로 다시 안내(저장소도 지우지 않았다)
+```
+
+§6.4 참고.
+
 ---
 
 ## 14. 확장 API
@@ -1198,13 +1413,13 @@ POST /approvals/{approvalId}/reject   → 저장소를 만들지 않음. task는
   최신순, `limit` 기본 200·최대 500. 더 있으면 `X-Qeploy-Next-Cursor` 헤더가 붙고 `after`로 넘기면 그보다 오래된 항목을 받는다.
 - `GET /api/v1/changes/{changeId}`
 - `GET /api/v1/changes/{changeId}/diff`
-- `DELETE /api/v1/preview-sessions/{previewSessionId}`
+- `DELETE /api/v1/preview-sessions/{previewSessionId}` — 진행 중이거나 결정을 기다리는 작업의 프리뷰면 `409 PREVIEW_IN_USE`(§13.4, #650)
 - `GET /api/v1/preview-sessions/{previewSessionId}/status`
 - `GET /api/v1/preview-sessions/{previewSessionId}/logs?tail=&sinceSeconds=` — `tail` 기본 200, [1, 2000] 밖이면 경계값으로 보정. `sinceSeconds`는 "최근 N초". 컨테이너가 이미 없으면 404가 아니라 `containerRunning=false`, `logText=""`
 - `GET /api/v1/projects/{projectId}/preview-session` — 프로젝트의 현재 프리뷰(작업 프리뷰/현재 상태 프리뷰 중 최근 것). ACTIVE 세션은 컨테이너 생존을 확인한 뒤에만 반환한다
-- `POST /api/v1/projects/{projectId}/preview-session` — 작업 지시 없이 `preview` 브랜치 현재 상태로 프리뷰 생성. `?force=true`면 붙지 않고 항상 새로 빌드(202)
+- `POST /api/v1/projects/{projectId}/preview-session` — 작업 지시 없이 `preview` 브랜치 현재 상태로 프리뷰 생성. `?force=true`면 붙지 않고 항상 새로 빌드(202). 그 프로젝트에 작업이 쓰는 프리뷰가 있으면 `409 PREVIEW_IN_USE`
 - `POST /api/v1/preview-sessions/{previewSessionId}/access` — 열람 권한 발급(소유권 쿠키 + accessToken 회전, Issue #77). iframe 표시 직전 필수
-- `GET /api/v1/projects/{projectId}/preview/runtime` — 프리뷰 런타임 설정 조회. 저장값이 없으면 `source=DEFAULT`(`STATIC`). 실제 기동 시에는 저장값이 없으면 클론 내용으로 자동 감지한다(`DETECTED`)
+- `GET /api/v1/projects/{projectId}/preview/runtime` — 프리뷰 런타임 설정 조회. 저장값이 없으면 `source=DEFAULT`(`STATIC`). 실제 기동 시에는 저장값이 없으면 클론 내용으로 자동 감지한다(`DETECTED` — build.gradle·pom.xml 이면 `JAVA_FULLSTACK`, package.json 에 `start` 가 있고 알려진 프레임워크·DB 드라이버·`node <파일>` 실행 중 하나면 `NODE_SERVER`, 그 외 `STATIC`. 규칙은 `state.md` §4.90, #733)
 - `PUT /api/v1/projects/{projectId}/preview/runtime` — **전체 교체**. 본문 `{runtimeType(STATIC|NODE_SERVER|JAVA_FULLSTACK, 필수), startCommand, apiPathPrefix, healthPath, dbEngine(MYSQL|POSTGRESQL)}`. 비운 `apiPathPrefix`는 `/api`, `dbEngine`은 `MYSQL`, `healthPath`는 null로 리셋된다. 일부만 바꾸려면 GET 값을 그대로 실어 보낸다(채팅 `RUNTIME_SETUP`은 부분 갱신). 응답 `source`: `STORED`|`DEFAULT`|`DETECTED`. 남의·없는 프로젝트는 `404`
 
 Preview URL은 `/api/v1/previews/{previewSessionId}/{accessToken}/...` gateway 형식으로 발급되며, 오리진은 서버 설정(`qeploy.preview.gateway-base-url`)에서 온다. 게이트웨이는 위 access 발급으로 받은 소유권 쿠키가 없으면 문서 탐색에 **401**을 반환한다(서브리소스는 accessToken URL만으로 통과, §13.4 참고).
@@ -1346,7 +1561,7 @@ Base path: `/api/v1/projects/{projectId}/audit-logs`
 동작(`AuditLogController` → `AuditLogQueryService` 실측):
 
 - 소유권: 프로젝트가 없거나 요청자 소유가 아니면 **404**(다른 프로젝트 하위 API와 동일한 소유자 전용 패턴 — 관리자/전체 조회 표면 없음).
-- `category`: 생략 시 전체 조회. `GITHUB`/`DEPLOYMENT`/`DOMAIN`/`INFRA` 외의 값은 **400**(enum `valueOf` 원본 예외 메시지를 그대로 노출하지 않고 "지원하지 않는 category입니다: {입력값}"으로 래핑).
+- `category`: 생략 시 전체 조회. `GITHUB`/`DEPLOYMENT`/`DOMAIN`/`INFRA`/`ACCOUNT` 외의 값은 **400**(enum `valueOf` 원본 예외 메시지를 그대로 노출하지 않고 "지원하지 않는 category입니다: {입력값}"으로 래핑). `ACCOUNT`(#613)는 받지만 그 범주의 기록은 프로젝트에 속하지 않아 이 API 로는 항상 빈 배열이다(§15.2).
 - `limit`: 생략·0·음수 → 기본 50, 200 초과 → 200으로 보정(다른 이력 조회 API와 동일한 관례). offset 페이징 없음.
 - 정렬: `audit_log_id desc`(최신순 고정, auto_increment 기준).
 - 신규 `ErrorCode`는 없다 — 404/400/401 기존 체인을 그대로 재사용한다.
@@ -1377,7 +1592,9 @@ Base path: `/api/v1/projects/{projectId}/audit-logs`
 
 ### 15.2 기록되는 데이터 (참고 — 이 API는 조회 전용)
 
-이 엔드포인트는 감사 로그를 **읽기만** 한다. 감사 행을 만들거나 수정·삭제하는 공개 API는 없다 — 기록은 GitHub 저장소 생성/연결/해제/삭제, preview 브랜치 push, RESULT merge, 배포 요청/재시도/성공/실패, 도메인 연결/해제, preview 재시작, 인프라 설정 변경 요청/적용/거절, 배포 EC2 서버 자동 복구 시도/실패(`SERVER_RECOVERY_ATTEMPTED`/`SERVER_RECOVERY_FAILED`, 헬스 모니터가 무응답 앱을 재시작한 시스템 이벤트) 등 18종 액션(`AuditAction`, `category`는 `GITHUB`/`DEPLOYMENT`/`DOMAIN`/`INFRA` 4종)이 발생할 때 서버 내부 훅에서만 남는다.
+이 엔드포인트는 감사 로그를 **읽기만** 한다. 감사 행을 만들거나 수정·삭제하는 공개 API는 없다 — 기록은 GitHub 저장소 생성/연결/해제/삭제, preview 브랜치 push, RESULT merge, 배포 요청/재시도/성공/실패, 도메인 연결/해제, preview 재시작, 인프라 설정 변경 요청/적용/거절, 배포 EC2 서버 자동 복구 시도/실패(`SERVER_RECOVERY_ATTEMPTED`/`SERVER_RECOVERY_FAILED`, 헬스 모니터가 무응답 앱을 재시작한 시스템 이벤트), 회원 탈퇴(`USER_WITHDRAWN`, #613) 등 19종 액션(`AuditAction`, `category`는 `GITHUB`/`DEPLOYMENT`/`DOMAIN`/`INFRA`/`ACCOUNT` 5종)이 발생할 때 서버 내부 훅에서만 남는다.
+
+- **회원 탈퇴는 그 사용자의 감사 기록을 전부 지우고(§4.2), 탈퇴 사실 한 줄만 새로 남긴다** — `category=ACCOUNT`·`action=USER_WITHDRAWN`·`actorType=USER`·`actorUserId=<회원 번호>`, 프로젝트·자원·태스크·승인·`detail` 은 모두 `null`. 회원 번호를 사람과 잇던 사용자 행은 이미 지워졌다. 다른 기록과 같이 180일 뒤 지워진다. `project_id` 가 없어 위 조회 API 로는 보이지 않고 운영자 DB 조회로만 본다.
 
 - `detail`/`errorSummary`에는 토큰·시크릿·환경변수 값·로그 본문을 저장하지 않는다. `errorSummary`는 저장 전 시크릿 패턴 레닥션(`SecretRedactor`)을 거친다.
 - 보관 기간은 기본 180일(`qeploy.audit.retention-days`)이며, 만료 행은 시간당 배치 스케줄러(`qeploy.audit.retention-sweep-interval-ms`, 기본 3600000ms)가 삭제한다. 삭제 결과를 조회하는 API는 없다(애플리케이션 로그로만 확인 가능).
@@ -1524,7 +1741,7 @@ FE 는 `demoUrl` 을 iframe `src` 에, `thumbnailUrl` 을 `img src` 에 넣는�
 
 - `Authorization: Bearer qp_...` — 필터가 `qp_` 접두사로 PAT 경로를 고른다. JWT 파싱을 먼저 시도하는 방식은 에이전트 요청마다 예외를 던진다.
 - 스코프 `READ`/`WRITE` 2종. **HTTP 메서드로 강제**한다 — `READ` 토큰은 GET 만 가능하고 변경 메서드는 **403**. 엔드포인트별 애노테이션이면 새 엔드포인트가 누군가 애노테이션을 기억한 날에야 보호되지만, 메서드 기준은 작성한 날부터 덮인다.
-- **`WRITE` 도 모든 쓰기가 아니다(#453).** PAT로 통과하는 쓰기는 허용 목록(`JwtAuthenticationFilter.PAT_WRITABLE`)의 다섯 개뿐이다.
+- **`WRITE` 도 모든 쓰기가 아니다(#453).** PAT로 통과하는 쓰기는 허용 목록(`JwtAuthenticationFilter.PAT_WRITABLE`)의 여덟 개뿐이다.
 
   | Method | Path |
   |---|---|
@@ -1533,8 +1750,11 @@ FE 는 `demoUrl` 을 iframe `src` 에, `thumbnailUrl` 을 `img src` 에 넣는�
   | POST | `/api/v1/projects/{projectId}/environment-variables` |
   | PATCH | `/api/v1/projects/{projectId}/environment-variables/{variableId}` |
   | POST | `/api/v1/projects/{projectId}/domains` |
+  | POST | `/api/v1/device-shares` (#652) |
+  | DELETE | `/api/v1/device-shares/{shareId}` (#652) |
+  | POST | `/api/v1/device-share-feedback/{feedbackId}/fixed` (#681. 받기·무시는 열지 않는다) |
 
-  나머지 변경 메서드(승인 결정, PAT 발급·폐기, AI 키, 클라우드 연결, 각종 삭제 등)는 `WRITE` 토큰이어도 **403**이다. 그 전에는 WRITE PAT가 브라우저 로그인과 같은 권한이라, 에이전트가 저장된 토큰으로 자기 승인을 누르거나 PAT로 PAT를 재발급할 수 있었다. 거부 목록이 아니라 허용 목록이라 새 엔드포인트는 누군가 열기 전까지 닫혀 있다. 에이전트에 쓰기를 새로 열 때는 이 목록에 한 줄을 더하고, `agent-tools/packages/client`의 쓰기 호출이 목록 밖으로 나가면 `JwtAuthenticationFilterTest`가 깨진다. 브라우저 JWT는 영향이 없다.
+  나머지 변경 메서드(승인 결정, PAT 발급·폐기, AI 키, 클라우드 연결, 회원 탈퇴(§4.2), 각종 삭제 등)는 `WRITE` 토큰이어도 **403**이다. 그 전에는 WRITE PAT가 브라우저 로그인과 같은 권한이라, 에이전트가 저장된 토큰으로 자기 승인을 누르거나 PAT로 PAT를 재발급할 수 있었다. 거부 목록이 아니라 허용 목록이라 새 엔드포인트는 누군가 열기 전까지 닫혀 있다. 에이전트에 쓰기를 새로 열 때는 이 목록에 한 줄을 더하고, `agent-tools/packages/client`의 쓰기 호출이 목록 밖으로 나가면 `JwtAuthenticationFilterTest`가 깨진다. 브라우저 JWT는 영향이 없다.
 - 403 메시지는 두 가지다: READ 토큰의 쓰기 → "이 토큰은 읽기 전용입니다. write 스코프 토큰이 필요합니다." / 허용 목록 밖의 쓰기 → "이 작업은 개인 액세스 토큰으로 할 수 없습니다. 웹에서 진행해주세요." 본문은 `{"code":"FORBIDDEN","message":"..."}`이다.
 - 403 이지 401 이 아니다. 인증 자체는 성공했으므로 재인증하러 보낼 일이 아니다.
 - 미상·만료·폐기는 전부 **401** 로 동일하다. 어느 쪽인지 알려주지 않는다.
@@ -1584,7 +1804,9 @@ PAT(§18)로는 이 중 **조회(GET)만** 된다. 쓰기 메서드는 `WRITE` �
 
 본문은 생략할 수 있다(전부 기본값).
 
-- `instanceType`: 생략 시 `t3.micro`.
+- `instanceType`: 값을 적으면 그 값을 쓴다. 생략하거나 비우면 프로젝트 인프라 설정(§6.7)의 `computeTier` 를 따른다(`MICRO`→`t3.micro`, `SMALL`→`t3.small`, `MEDIUM`→`t3.medium`, `LARGE`→`t3.large`). 인프라 설정이 없거나 `webOnly=true` 면 `t3.micro`(#597).
+  - 승인 요약(`summary`)에 사양과 출처가 함께 적힌다. 예: `EC2 백엔드 서버 생성 (t3.large · 인프라 설정 LARGE, 과금)`. 출처는 `요청 지정` · `인프라 설정 <등급>` · `기본값` 중 하나다.
+  - 이미지를 대상 EC2 에서 빌드하는 설정(`TARGET`, #556)에서는 JVM(Gradle·Maven) 앱에 `t3.small` 이상이 필요하다. 이 판정은 정해진 유형 문자열만 보므로, 등급이 `MICRO` 이고 `instanceType` 을 비웠다면 빌드 단계에서 실패한다. 등급을 `SMALL` 이상으로 바꾸거나 `instanceType` 을 직접 적는다.
 - `deployMode`: `NATIVE`(jar 를 `java -jar`, 기본) | `DOCKER`(저장소 Dockerfile 로 이미지 빌드 후 `docker run`). 그 외 값은 `400`.
 - `bundledDbEngine`: `MYSQL` | `POSTGRESQL`. 같은 EC2 에 DB 컨테이너를 compose 로 함께 띄운다. `DOCKER` 에서만 쓸 수 있다.
 - `frontendRepo`(별도 프론트 저장소 `owner/repo`) / `frontendDir`(하위 폴더): 하나라도 있으면 같은 EC2 에 nginx 프론트 컨테이너를 함께 띄운다. `apiPathPrefix`(기본 `/api`, 콤마로 여러 개)만 백엔드로 프록시한다. `DOCKER` 에서만 쓸 수 있다.
@@ -1645,3 +1867,96 @@ PAT(§18)로는 이 중 **조회(GET)만** 된다. 쓰기 메서드는 `WRITE` �
 목록(`ProvisionedDatabaseResponse`): `databaseId`, `projectId`, `method`, `engine`, `origin`(`MANUAL` | `PREVIEW_AUTO` — 서버형 프리뷰가 자동 마련), `status`(`PENDING`·`PROVISIONING` 은 폴링 / `READY`·`FAILED`·`EXPIRED` 는 정지), `host`·`port`(`READY` 전 `null`), `database`, `username`, `expiresAt`(LOCAL 만), `errorCode`(열린 문자열), `errorMessage`, `createdAt`, `updatedAt`. **조회 응답에는 `password` 가 없다.** 시각은 오프셋을 포함한다(`+09:00`).
 
 `DELETE`: RDS 는 생성에 쓴 연결로 인스턴스를 삭제하고 DOCKER 는 EC2 를 정리한다. LOCAL 은 컨테이너를 정리한다. 끝나면 `EXPIRED`. 이미 `EXPIRED` 면 그냥 지나간다. 남의 DB 는 `404`.
+
+## 20. DeviceShare API (내 기기 프리뷰 공유, Issue #652 · #656 · 짚기 피드백 #681)
+
+내 기기에서 도는 앱 화면(1단계: CLI 가 띄운 dev 브라우저, 2단계: Android 에뮬레이터, 3단계: iOS 시뮬레이터)을 링크로 공유한다. 보는 사람은 같은 화면을 보고, 조작권을 받은 한 사람이 제어한다. 설계: `docs/device-preview-share-design.md`(2단계 §12, 3단계 §13). CLI `qeploy share web <url>` · `share android` · `share ios` 가 이 API 를 쓴다.
+
+### 20.1 엔드포인트 (공유 3개 + 짚기 피드백 7개 + WebSocket 2개)
+
+| 메서드 | 경로 | 인증 | 설명 |
+|---|---|---|---|
+| POST | `/api/v1/device-shares` | 브라우저 · PAT(WRITE) | 공유 만들기 → `201` |
+| GET | `/api/v1/device-shares` | 브라우저 · PAT(READ) | 내 공유 최근 50개 |
+| DELETE | `/api/v1/device-shares/{shareId}` | 브라우저 · PAT(WRITE) | 끝내기(회수) → `204`. 남의 것은 `404` |
+| WS | `/api/v1/device-shares/{shareId}/tunnel?v=1` | PAT(WRITE) · 브라우저 JWT | 기기(CLI) 터널. `Authorization` 헤더 |
+| WS | `https://<토큰>.share.qeploy.com/__qeploy/ws` | 링크 토큰 | 보는 사람 소켓(뷰어 페이지가 연다) |
+| GET | `/api/v1/device-shares/{shareId}/feedback` | 브라우저 · PAT(READ) | 공유 하나의 짚기 피드백 최근 100개(§20.6) |
+| GET | `/api/v1/device-share-feedback?status=&limit=` | 브라우저 · PAT(READ) | 내 모든 공유의 피드백 |
+| GET | `/api/v1/device-share-feedback/{feedbackId}` | 브라우저 · PAT(READ) | 상세 |
+| GET | `/api/v1/device-share-feedback/{feedbackId}/prompt` | 브라우저 · PAT(READ) | 에이전트용 Markdown |
+| GET | `/api/v1/device-share-feedback/{feedbackId}/image?kind=crop\|screen\|annotated[&mark=2]` | 브라우저 · PAT(READ) | `image/jpeg`(envelope 없음) |
+| PATCH | `/api/v1/device-share-feedback/{feedbackId}` | 브라우저만 | 받기·무시·확인 |
+| POST | `/api/v1/device-share-feedback/{feedbackId}/fixed` | 브라우저 · PAT(WRITE) | 고쳤다고 표시 |
+
+### 20.2 만들기
+
+```json
+POST /api/v1/device-shares
+{ "kind": "WEB", "targetLabel": "http://localhost:5173", "ttlMinutes": 60 }
+→ 201 {
+  "shareId": 28, "kind": "WEB", "targetLabel": "http://localhost:5173",
+  "viewUrl": "https://<토큰>.share.qeploy.com/",
+  "controlUrl": "https://<토큰>.share.qeploy.com/#c=<비밀>",
+  "tunnelUrl": "wss://api.qeploy.com/api/v1/device-shares/28/tunnel?v=1",
+  "expiresAt": "2026-11-12T18:17:36.296"
+}
+```
+
+- `kind` 는 `WEB`·`ANDROID`·`IOS` 를 받는다(없으면 `400`). `targetLabel` 1~255자(Android 는 `<기기 이름> · <패키지>`, iOS 는 `<시뮬레이터 이름> · <번들 ID>`), `ttlMinutes` 1~1440(기본 60). iOS 화면은 1단계와 같은 JPEG(`format: jpeg`)다.
+- **평문 토큰·비밀은 이 응답에만 실린다.** 서버는 SHA-256 만 둔다. `viewUrl` 은 남에게 줄 보기 링크, `controlUrl` 은 주인만 쓰는 내 제어 링크다(비밀이 URL 조각이라 서버 로그·Referer 에 남지 않는다).
+- 사용자당 살아 있는 링크 5개. 넘으면 `429 DEVICE_SHARE_LIMIT_EXCEEDED`.
+
+### 20.3 목록 응답(`DeviceShareResponse`)
+
+`shareId`, `kind`, `targetLabel`, `tokenPrefix`(앞 6자), `status`(`ACTIVE`·`EXPIRED`·`REVOKED`), `deviceConnected`, `viewers`, `expiresAt`, `revokedAt`, `lastViewedAt`, `createdAt`. 평문 토큰은 없다.
+
+### 20.4 공유 오리진
+
+- 링크마다 `<토큰>.<base-domain>` 이다(로컬 `<토큰>.share.localhost:8080`). API 오리진과 링크끼리 쿠키·저장소가 섞이지 않는다.
+- 보안 체인 앞 `ShareHostFilter` 가 처리한다. `/` → `302 /__qeploy/view`, `/__qeploy/view` → 뷰어 페이지(엄격 CSP), `/__qeploy/ws` → 뷰어 소켓, 그 밖 `404`. 공유 오리진에서는 `/api/v1/**` 에 닿지 않는다.
+- 끝났거나 없는 링크의 `/__qeploy/view` 는 같은 페이지를 `410`·`404` 로 내보내고 뷰어가 "공유가 끝났습니다" 를 띄운다.
+
+### 20.5 터널·뷰어 소켓 메시지
+
+- 기기 터널 프레임은 `[kind 1바이트][stream id 4바이트 BE][payload]`. HELLO·WELCOME·GOODBYE·SCREEN_CONFIG·SCREEN_FRAME·INPUT·CONTROL_REQUEST·CONTROL_DECISION·PRESENCE·KEYFRAME_REQUEST(`0x65`, 서버 → 기기). SCREEN_FRAME 은 `format` 이 `jpeg` 면 JPEG 한 장, `h264` 면 `[flags 1바이트(bit0 키 프레임)][Annex B]` 다. 핸드셰이크 거절: 형식 `400`(`?v=1` 없음), 미인증 `401`, READ PAT `403`, 남의 것 `404`, 끝난 링크 `410`.
+- 뷰어 소켓은 JSON 텍스트(`join`·`input`·`request-control`·`release-control` / `welcome`·`config`·`presence`·`control`·`device`·`ended`·`error`)와 바이너리 화면. 필드는 설계 문서 §4.2·§12.2 가 정본이다.
+- `config` 에 `format`(`jpeg`·`h264`), `codec`(h264 일 때 `avc1.PPCCLL`), `kind`(`WEB`·`ANDROID`)가 있다. h264 는 장마다 앞 장에 기대므로 서버가 마지막 키 프레임부터(최대 2MiB) 두었다가 늦게 들어온 사람에게 순서대로 다시 보내고, 보는 사람마다 순서 큐(3MiB)로 보낸다(§12.3). 뷰어는 WebCodecs 로 푼다.
+- 조작권은 한 사람. 내 제어 링크로 들어오면 바로, 보기 링크는 요청 → 기기(CLI) 승인(기본 10분). 입력은 초당 120개 상한.
+- 짚기(#681): 터널 `0x66` PIN_PROBE(서버 → 기기) · `0x67` PIN_RESULT(기기 → 서버) · `0x68` FEEDBACK_NOTICE(서버 → 기기) · `0x69` FEEDBACK_DECISION(기기 → 서버), HELLO 의 `features: ["pin"]`. 뷰어 `pin-probe` · `pin-submit` · `feedback-watch` · `feedback-confirm` · `feedback-reopen` / `pin` · `feedback`, `config.pin`. 모양은 설계 §14.4 가 정본이다.
+- 짚기 범위(#694 PR-2, 설계 §15.9): 기기 HELLO `features` 의 `pin-scope`(결과에 범위 사다리)·`pin-screen`(화면 전체 짚기)를 서버가 `config.pinCaps`(`["pin", "pin-scope", "pin-screen"]` 처럼 기기가 알린 것만)로 뷰어에 알린다. WELCOME 에 `pinResultMax`(49152, 결과 JSON 상한 48KiB). 뷰어 `pin-probe` 는 점(`x`·`y`) 또는 `screen: true`. 기기가 알리지 않은 모양(`screen` 인데 `pin-screen` 없음, `rect`)은 기기로 보내지 않고 `pin` `failed` `unsupported`. `pin` `resolved` 에 `scopes: [{kind, label, bounds}]`·`defaultScope` 를 더한다(`label` 은 서버가 만들고, 손님에게는 바깥 칸의 컴포넌트 이름을 넣지 않는다). `bounds`·`label`·`component` 는 지금처럼 요소 값이다. `pin-submit` 에 고른 칸 번호 `scope`(없으면 `defaultScope`). Android·iOS 도 `pin-scope` 를 알린다(#694 PR-3). **끌기(#694 PR-4)**: 기기가 `pin-region` 을 알리면 뷰어 `pin-probe` 에 `rect: {x, y, w, h}`(화면 비율, 화면 안, 변 0.005 이상 — 아니면 `error`)를 보내고 서버는 PIN_PROBE `{probeId, rect}` 로 넘긴다. 결과의 `scopes[0]` 은 `{kind: "region", members: N}`(칸 이름 `영역 · 요소 N개`, 비었으면 `빈 자리`), 결과에 `members`(영역 안 요소 12개까지)·`empty`·`near`(빈 자리면 네 방향 둘레 4개까지, 빈 곳을 탭한 `NO_ELEMENT` 에도). 뷰어 `pin` 에는 `members`(수)·`empty`·`near: [{dir, label}]`(둘레 이름, 손님에게도) 만 가고 글자 목록은 가지 않는다. 소스 후보 `sourceHints[]` 에 `scope`(1~5, 넓은 칸의 id 로 찾은 것)가 붙을 수 있고, 프롬프트는 고른 칸의 후보를 맨 앞에 "(고른 범위)" 로 둔다. **여러 곳(#694 PR-5)**: 뷰어 `pin-probe` 에 `ref`(영숫자 8자 이하, 짚은 곳마다)를 붙이면 서버가 그 짚기의 `pin` 답(`pending`·`failed`·`resolved`) 모두에 그대로 돌려준다. `resolved` 에 `view: {screen, dhash}`(서버가 화면 JPEG 로 만든 화면 지문 — `screen` 은 화면 종류 해시 12자, `dhash` 는 64비트 16진수, 화면을 못 읽으면 없음). 뷰어 `{"type":"pin-keep"}` 는 그 사람의 결과 시간을 늘린다(답 없음). `pin-submit` 은 `{marks: [{probeId, scope?}] (1~5), comment}` 이고, 옛 `{probeId, scope?, comment}` 도 받는다. `marks` 중 하나라도 없거나 시간이 지났으면 아무것도 저장하지 않고 `{"type":"pin-missing","probeIds":[…]}`. 결과는 보는 사람마다 5개·공유 20개, 5분(다시 짚거나 `pin-keep` 이면 받은 때부터 15분까지). **같은 것 모두·고칠 글(#694 PR-6)**: `pin` `resolved` 의 `scopes[]` 에 `peers: {count, bounds[≤20]}`(같은 모양 형제, 둘 이상일 때만 — 요소·덩어리·컴포넌트 칸)가 붙을 수 있다. 웹은 짚은 점이 글자 위면 요소 칸 앞에 `{kind: "text"}` 칸(문장, 칸 이름 `글자 "…"`)을 두고 `defaultScope` 는 요소 칸(1)이다. `pin-submit` 의 `marks[].peers`(또는 옛 모양의 `peers`)가 `true` 이고 고른 칸에 `peers` 가 있으면 저장(`peers: true`)되고, 알림·목록 이름이 `같은 것 N개 모두 · …`, 프롬프트가 `같은 것 N개 모두(…) — 한 곳이 아니라 이 모양 전부를 고치라는 뜻이다` 가 된다. 문장 칸을 고르면 프롬프트는 `고칠 글` 과 그 글이 든 요소, 문장은 "화면에서 읽은 글" 의 `고칠 글:` 로.
+
+### 20.6 짚기 피드백 (#681)
+
+공유한 화면의 한 지점을 짚어 남긴 피드백이다. 짚은 요소·화면·컴포넌트·소스 후보·그 순간의 이미지와 글이 한 묶음이다. 설계 §14.
+
+- **상태**: `NEW`(손님이 남김, 받기 전) → `ACCEPTED`(받음) | `DISMISSED`(받지 않음) → `FIXED`(고침) → `CONFIRMED`(짚은 사람이 확인). 고친 것을 다시 열면 손님은 `NEW`(새 글이 붙어 다시 받아야 한다), 주인은 `ACCEPTED`. 주인(내 제어 링크)이 짚은 것은 처음부터 `ACCEPTED`. 확인한 것은 끝이다.
+- **PAT 로 부르면 `NEW`·`DISMISSED` 는 없다.** 목록에서 빠지고 상세·프롬프트·이미지는 `404`. 받기 전 손님 글이 에이전트 지시가 되지 않게 서버가 막는다. 브라우저 로그인은 모두 본다.
+- `PATCH` 는 PAT 쓰기 허용 목록에 없다(받기·무시는 사람만 — 브라우저나 기기 터미널). `POST …/fixed` 만 있다.
+
+```json
+GET /api/v1/device-share-feedback?status=ACCEPTED,FIXED&limit=20
+→ 200 [{ "feedbackId": 12, "shareId": 28, "kind": "WEB", "status": "ACCEPTED", "authorRole": "GUEST",
+         "authorName": "민지", "screenLabel": "/settings", "label": "<button> \"저장\"", "component": "SaveButton",
+         "body": "더 크게, 파란색으로", "createdAt": "…", "updatedAt": "…" }]
+
+GET /api/v1/device-share-feedback/12
+→ 200 { "feedback": { …위와 같음 }, "element": { "screen": {…}, "point": {…}, "element": {…}, "components": […],
+         "sourceHints": [{ "file": "src/components/SaveButton.tsx", "line": 12, "reason": "COMPONENT" }], "ok": true },
+       "notes": [{ "noteId": 3, "authorRole": "AGENT", "kind": "FIXED", "body": "버튼 패딩을 늘렸습니다", "createdAt": "…" }],
+       "hasCrop": true, "hasScreen": true, "hasAnnotated": false,
+       "marks": [{ "n": 1, "label": "<button> \"저장\"", "hasCrop": true }] }
+
+GET /api/v1/device-share-feedback/12/prompt → 200 { "markdown": "# Qeploy 짚기 피드백 #12\n…" }
+PATCH /api/v1/device-share-feedback/12 { "status": "ACCEPTED" | "DISMISSED" | "CONFIRMED" } → 200 상세
+POST  /api/v1/device-share-feedback/12/fixed { "note": "버튼 패딩을 늘렸습니다" } → 200 상세
+```
+
+- `status` 는 쉼표로 여럿(기본 `ACCEPTED`), `limit` 기본 20·최대 50, 최근에 바뀐 순. 공유 하나의 목록은 최근 100개, 만든 순.
+- `label` 은 요소를 찾지 못했으면 `null`. `body` 와 `notes[].body`(다시 열기)는 사람이 쓴 글이라 지시가 아니라 데이터다.
+- **`label` 은 사람이 고른 범위의 이름이다**(#694). 범위를 넓혀 골랐으면 `컴포넌트 ProfileForm`·`폼 #profile`, 화면 전체면 `화면 전체`, 요소 그대로면 지금처럼 요소 이름이다. 기기 터미널 알림(FEEDBACK_NOTICE `label`)도 같다. 상세의 `element` 에는 `v: 2`·`scopes`·`scope`(고른 칸 번호)·`defaultScope` 가 붙는다. 나머지 필드는 그대로다.
+- `image?kind=crop` 은 고른 범위의 그림이다. 요소면 기기가 잘라 보낸 것, 화면 전체면 화면 그대로, 그 밖이면 서버가 화면에서 그 범위(+ 여백)를 잘라 만든 것이다(긴 변 800px).
+- **여러 곳(#694 PR-5)**: 한 피드백에 짚은 곳이 다섯 개까지다. 상세 `marks` 는 곳마다 `{n, label, hasCrop}`(한 곳이면 하나), `label` 은 "① 컴포넌트 ProfileForm 외 1곳"(기기 알림도 같다). ②부터의 그림은 `image?kind=crop&mark=2`(mark 1~5, `crop` 에만 — 아니면 `400`), 곳마다 테두리와 번호를 그린 화면은 `image?kind=annotated`(`hasAnnotated`, 여러 곳일 때). 상세 `element` 에 `marks: [{n, probe, scope, peers}]`(②부터의 결과)가 붙는다. 프롬프트는 `- 짚은 곳 N개` 아래 곳마다 번호(①②…)를 단 줄과 소스 후보·화면 글을 적는다
+- 프롬프트 Markdown 은 사람이 쓴 글을 펜스 블록에 넣는다(글 안의 백틱보다 긴 펜스). 화면에서 읽은 글(페이지 제목, 요소 글자, 고른 범위의 글)도 "화면에서 읽은 글" 펜스 블록 하나에 모은다(#694). 범위 사다리가 있으면 `- 고른 범위:` 줄이 붙는다. 이미지 줄은 없다.
+- `note` 는 300자, 짚은 사람의 뷰어에 보인다. 오류: 남의 것·없는 것 `404`, §14.2 에 없는 변경 `409 DEVICE_SHARE_FEEDBACK_INVALID_TRANSITION`, `PATCH` 의 `FIXED`·`NEW` 는 `400`.
+- 상한: 글 1~1,000자, 링크당 시간당 30개, 짚기는 보는 사람마다 초당 1회·공유마다 기다리는 것 3개, 짚은 곳 5개, 잘라 낸 이미지 512KiB·화면 1MiB·번호 그린 화면 1MiB. 끝난 링크의 피드백은 14일 뒤 지운다(매일 04:23). 탈퇴하면 링크와 함께 지워진다.

@@ -1,7 +1,9 @@
 package com.example.dvely.aiaccount.application.service;
 
+import com.example.dvely.agent.application.port.out.CodingAgentActivity;
 import com.example.dvely.agent.application.port.out.CodingAgentCommand;
 import com.example.dvely.agent.application.port.out.CodingAgentResult;
+import com.example.dvely.agent.application.port.out.CodingAgentSkills;
 import com.example.dvely.agent.domain.value.AiProvider;
 import com.example.dvely.agent.infrastructure.codingagent.CodingAgentProperties;
 import com.example.dvely.agent.infrastructure.codingagent.CodingAgentRouter;
@@ -9,6 +11,7 @@ import com.example.dvely.aiaccount.domain.model.AiProviderCredential;
 import com.example.dvely.aiaccount.domain.repository.AiProviderCredentialRepository;
 import com.example.dvely.common.exception.AiCredentialNotRegisteredException;
 import java.time.Duration;
+import java.util.function.Consumer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -42,7 +45,19 @@ public class CodingAgentExecutionService {
      * @param workspaceDir  absolute host path of the checkout the agent may edit
      */
     public CodingAgentResult run(Long userId, AiProvider provider, String prompt, String workspaceDir) {
-        return run(userId, provider, prompt, workspaceDir, properties.getTimeout());
+        return run(userId, provider, prompt, workspaceDir, properties.getTimeout(), null, CodingAgentSkills.NONE);
+    }
+
+    /** @param onActivity what the agent does while it runs (#600), or {@code null} to ignore it */
+    public CodingAgentResult run(Long userId, AiProvider provider, String prompt, String workspaceDir,
+                                 Consumer<CodingAgentActivity> onActivity) {
+        return run(userId, provider, prompt, workspaceDir, properties.getTimeout(), onActivity, CodingAgentSkills.NONE);
+    }
+
+    /** @param skills the default skills the CLI gets on this run (#725), or {@link CodingAgentSkills#NONE} */
+    public CodingAgentResult run(Long userId, AiProvider provider, String prompt, String workspaceDir,
+                                 Consumer<CodingAgentActivity> onActivity, CodingAgentSkills skills) {
+        return run(userId, provider, prompt, workspaceDir, properties.getTimeout(), onActivity, skills);
     }
 
     public CodingAgentResult run(Long userId,
@@ -50,6 +65,16 @@ public class CodingAgentExecutionService {
                                  String prompt,
                                  String workspaceDir,
                                  Duration timeout) {
+        return run(userId, provider, prompt, workspaceDir, timeout, null, CodingAgentSkills.NONE);
+    }
+
+    private CodingAgentResult run(Long userId,
+                                  AiProvider provider,
+                                  String prompt,
+                                  String workspaceDir,
+                                  Duration timeout,
+                                  Consumer<CodingAgentActivity> onActivity,
+                                  CodingAgentSkills skills) {
         if (!provider.isCodingAgent()) {
             throw new IllegalArgumentException("코딩 에이전트 제공자가 아닙니다: " + provider);
         }
@@ -62,11 +87,13 @@ public class CodingAgentExecutionService {
                 .orElseThrow(() -> new AiCredentialNotRegisteredException(
                         vendor + " API 키가 등록되지 않았습니다. 설정에서 본인 키를 먼저 등록해주세요."));
 
-        log.info("코딩 에이전트 실행 | userId={} provider={} vendor={}", userId, provider, vendor);
+        CodingAgentSkills runSkills = skills == null ? CodingAgentSkills.NONE : skills;
+        log.info("코딩 에이전트 실행 | userId={} provider={} vendor={} skills={}",
+                userId, provider, vendor, runSkills.names());
 
         // The plaintext key lives only in this command, whose toString() redacts it.
-        CodingAgentCommand command =
-                new CodingAgentCommand(prompt, workspaceDir, credential.getApiKey(), timeout);
+        CodingAgentCommand command = new CodingAgentCommand(
+                prompt, workspaceDir, credential.getApiKey(), timeout, onActivity, runSkills);
 
         return router.route(provider).run(command);
     }

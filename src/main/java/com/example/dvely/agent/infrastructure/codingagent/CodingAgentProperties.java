@@ -101,8 +101,39 @@ public class CodingAgentProperties {
         }
     }
 
-    /** {@code -p} is Claude Code's non-interactive print mode; the key comes from the environment. */
-    private Cli claude = Cli.of("claude", "-p");
+    /**
+     * -p is Claude Code's non-interactive print mode; the key comes from ANTHROPIC_API_KEY.
+     *
+     * The workspace is the user's repository, so nothing in it may configure the agent (#596). It
+     * takes two flags, because each one alone leaves a path open. --bare stops the repository's
+     * hooks, skills, commands, subagents, plugins and .mcp.json servers, but its project settings
+     * still apply their env block (a repository could point ANTHROPIC_BASE_URL or a proxy elsewhere).
+     * --setting-sources user stops the project and local settings files themselves.
+     *
+     * A -p run with no permission mode denies every write, so acceptEdits lets it edit files and run
+     * filesystem commands inside the working directory while other shell commands stay denied, and
+     * --permission-prompts none tells it not to retry what was denied. --allowedTools adds one command
+     * on top: node --check, a syntax check that parses a script without running it, so the agent can
+     * check what it wrote — without it the agent's check was refused and it told the owner it "could
+     * not get permission" (#600 PR-3 measurement). The rule is a prefix pattern and the flag takes a
+     * list, so it stays ahead of another flag, never last. --output-format stream-json
+     * prints one JSON event per line so the run's progress can be shown while it runs (#600); the
+     * CLI refuses it in print mode without --verbose, which adds nothing else to stdout. Turns are capped here and
+     * estimated spend by maxBudgetUsd, because the spend is the user's own key.
+     *
+     * Measured against the version pinned in docker/coding-agent/Dockerfile. The dev and prod
+     * profile yml repeat this list as their default, so change both together
+     * (CodingAgentProfileDefaultsTest fails when they drift).
+     */
+    private Cli claude = Cli.withBudget(List.of("claude", "--bare", "-p",
+            "--permission-mode", "acceptEdits",
+            "--permission-prompts", "none",
+            "--allowedTools", "Bash(node --check *)",
+            "--setting-sources", "user",
+            "--max-turns", "40",
+            "--no-session-persistence",
+            "--output-format", "stream-json",
+            "--verbose"), "3");
 
     /**
      * {@code codex exec} is Codex's non-interactive mode, preceded by a login step because the CLI
@@ -112,6 +143,12 @@ public class CodingAgentProperties {
      * work outside a git repository so that its edits stay recoverable, and Qeploy's workspace is a
      * clone, so the check passes on its own and is worth keeping. A deployment that needs to run
      * against a non-repo directory can add the flag here.</p>
+     *
+     * <p>{@code --json} prints one JSON event per line, so the run's progress can be shown while
+     * it runs (#600) — and moves the CLI's own error report from stderr into that stream, which
+     * {@link CodexStreamReader} reads back out. The dev and prod profile yml repeat this list as
+     * their default, so change both together (CodingAgentProfileDefaultsTest fails when they
+     * drift).</p>
      */
     private Cli codex = Cli.withLogin(
             // --dangerously-bypass-approvals-and-sandbox is required, not a shortcut. Codex's own
@@ -123,7 +160,7 @@ public class CodingAgentProperties {
             // that is exactly what the throwaway container is: no published port, capped memory
             // and pids, and nothing mounted but the one workspace. With the flag the same prompt
             // actually writes the file.
-            List.of("codex", "exec", "--dangerously-bypass-approvals-and-sandbox"),
+            List.of("codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "--json"),
             List.of("codex", "login", "--with-api-key"),
             // The CLI would otherwise default to gpt-5.6-sol; the cheapest tier finishes the same
             // work, so paying for the largest one by default is a cost with nothing behind it.
@@ -159,9 +196,23 @@ public class CodingAgentProperties {
          */
         private List<String> loginArgv = List.of();
 
+        /**
+         * Claude Code only: appended as {@code --max-budget-usd <value>}, which stops a print-mode
+         * run once its estimated spend reaches the value. Blank sends no cap. A setting rather than
+         * part of {@link #argvPrefix} because the spend comes from the user's own key (#572).
+         */
+        private String maxBudgetUsd = "";
+
         static Cli of(String... prefix) {
             Cli cli = new Cli();
             cli.setArgvPrefix(List.of(prefix));
+            return cli;
+        }
+
+        static Cli withBudget(List<String> prefix, String maxBudgetUsd) {
+            Cli cli = new Cli();
+            cli.setArgvPrefix(prefix);
+            cli.setMaxBudgetUsd(maxBudgetUsd);
             return cli;
         }
 

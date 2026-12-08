@@ -202,7 +202,8 @@ class JwtAuthenticationFilterTest {
                 "DELETE /api/v1/cloud-connections/2",
                 "DELETE /api/v1/projects/3",
                 "POST /api/v1/servers/8/terminate",
-                "PUT /api/v1/projects/3/settings/cost-budget"}) {
+                "PUT /api/v1/projects/3/settings/cost-budget",
+                "DELETE /api/v1/users/me"}) {   // 회원 탈퇴(#613) — 브라우저 로그인으로만
             SecurityContextHolder.clearContext();
             String[] parts = call.split(" ");
 
@@ -274,7 +275,8 @@ class JwtAuthenticationFilterTest {
             checked++;
         }
         // An empty loop would pass while proving nothing — e.g. if the client's call style changed.
-        assertThat(checked).isEqualTo(5);
+        // 8 = 배포·재시도·환경변수 2·도메인 + 내 기기 공유 만들기·끝내기(#652) + 짚기 피드백 고침 표시(#683).
+        assertThat(checked).isEqualTo(8);
     }
 
     @Test

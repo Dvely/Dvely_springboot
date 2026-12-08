@@ -5,6 +5,7 @@ import java.time.Duration;
 import com.github.dockerjava.api.model.PruneType;
 import com.github.dockerjava.api.DockerClient;
 import com.github.dockerjava.api.async.ResultCallback;
+import com.github.dockerjava.api.command.CreateContainerCmd;
 import com.github.dockerjava.api.command.CreateContainerResponse;
 import com.github.dockerjava.api.command.ExecCreateCmdResponse;
 import com.github.dockerjava.api.command.InspectContainerResponse;
@@ -211,7 +212,7 @@ public class DockerContainerService {
         // escalation, and a dedicated bridge network with inter-container communication
         // disabled. Rootfs stays read-write (the agent writes project files into the container)
         // and no restart policy is set (a dead container surfaces via the status API instead).
-        CreateContainerResponse container = dockerClient.createContainerCmd(IMAGE)
+        CreateContainerCmd create = dockerClient.createContainerCmd(IMAGE)
                 .withHostConfig(HostConfig.newHostConfig()
                         .withMemory(memoryBytes)
                         .withMemorySwap(memoryBytes)
@@ -223,15 +224,18 @@ public class DockerContainerService {
                         .withLogConfig(BOUNDED_LOG_CONFIG)
                         .withNetworkMode(previewNetwork))
                 .withLabels(labels)
-                // 프리뷰만 node 로 돌린다. 빌드는 그대로 root 다 — 역할을 가른 이유가 이것이고,
-                // 배포 파이프라인은 이 변경의 영향을 받지 않는다.
-                .withUser(role == ContainerRole.PREVIEW ? PREVIEW_USER : null)
                 .withEnv(role == ContainerRole.PREVIEW
                         ? java.util.stream.Stream.concat(
                                 java.util.stream.Stream.of("HOME=" + PREVIEW_HOME), egressEnv.stream()).toList()
                         : List.<String>of())
-                .withCmd("tail", "-f", "/dev/null")
-                .exec();
+                .withCmd("tail", "-f", "/dev/null");
+        // 프리뷰만 node 로 돌린다. 빌드는 그대로 root(이미지 기본 사용자)다. 사용자를 아예 지정하지 않는 것이 요점이다 —
+        // docker-java 3.7.1 의 withUser 는 null 을 받지 않아("user was not specified"), 예전처럼 빌드에 null 을 넘기면
+        // 빌드 컨테이너 생성이 통째로 실패했다(S3 정적 배포·이미지 빌드·Node 네이티브 빌드, 2026-11-30 실측 #731)
+        if (role == ContainerRole.PREVIEW) {
+            create.withUser(PREVIEW_USER);
+        }
+        CreateContainerResponse container = create.exec();
 
         dockerClient.startContainerCmd(container.getId()).exec();
         if (role == ContainerRole.PREVIEW) {
@@ -1018,11 +1022,17 @@ public class DockerContainerService {
         return files;
     }
 
-    /** 호스트 디렉터리를 컨테이너의 {@code remoteParent} 밑으로 넣는다(디렉터리 이름 그대로). */
+    /**
+     * 호스트 디렉터리를 컨테이너의 {@code remoteParent} 밑으로 넣는다(디렉터리 이름 그대로). 소유자는 아래
+     * {@link #copyArchiveToContainer} 처럼 컨테이너의 실행 사용자로 맞춘다 — 코딩 에이전트 결과를 반입할 때
+     * 이 옵션이 없어 {@code /workspace/app} 이 root 소유로 들어왔고, node 로 도는 프리뷰의 {@code npm install} 이
+     * {@code node_modules} 를 만들지 못해(EACCES) Vite 빌드가 {@code vite: not found} 로 실패했다(#729).
+     */
     public void copyDirectoryToContainer(String containerId, Path hostDir, String remoteParent) {
         dockerClient.copyArchiveToContainerCmd(containerId)
                 .withHostResource(hostDir.toString())
                 .withRemotePath(remoteParent)
+                .withCopyUIDGID(true)
                 .exec();
     }
 
@@ -1036,6 +1046,20 @@ public class DockerContainerService {
                 .withTarInputStream(tar)
                 .withRemotePath(remotePath)
                 .withCopyUIDGID(true)
+                .exec();
+    }
+
+    /**
+     * {@link #copyArchiveToContainer} 와 같고, 기존 디렉터리를 파일로(또는 그 반대로) 바꾸는 풀기는 거절한다(#617,
+     * 코드 에이전트 write_file). 이 옵션이 없으면 도커는 같은 이름의 디렉터리를 통째로 지우고 그 자리에 파일을
+     * 쓴다 — 모델이 경로를 {@code /workspace/app/src} 처럼 잘못 주면 {@code src/} 가 사라진다.
+     */
+    public void copyArchiveToContainerNoDirReplace(String containerId, InputStream tar, String remotePath) {
+        dockerClient.copyArchiveToContainerCmd(containerId)
+                .withTarInputStream(tar)
+                .withRemotePath(remotePath)
+                .withCopyUIDGID(true)
+                .withNoOverwriteDirNonDir(true)
                 .exec();
     }
 
@@ -1208,5 +1232,22 @@ public class DockerContainerService {
         if (value != null) {
             labels.put(key, String.valueOf(value));
         }
+    }
+
+    /**
+     * 한 사용자를 위해 만든 컨테이너(프리뷰·빌드) — 멈춘 것까지. 회원 탈퇴가 남김없이 지우는 데 쓴다(#613).
+     *
+     * <p>세션 행이 아니라 생성 때 붙인 {@code qeploy.userId} 라벨로 찾는다. 행과 컨테이너가 어긋난 것(제거가 실패했거나,
+     * 행을 지우는 사이 실행기가 새로 띄운 것)까지 잡기 위해서다. 프리뷰 DB 컨테이너는 이 라벨이 없지만
+     * {@link #removeContainer} 가 프리뷰 컨테이너와 함께 그 세션 네트워크를 되돌린다.</p>
+     */
+    public List<String> listContainerIdsOwnedBy(long userId) {
+        return dockerClient.listContainersCmd()
+                .withShowAll(true)
+                .withLabelFilter(Map.of(AGENT_LABEL, "true", USER_ID_LABEL, String.valueOf(userId)))
+                .exec()
+                .stream()
+                .map(com.github.dockerjava.api.model.Container::getId)
+                .toList();
     }
 }

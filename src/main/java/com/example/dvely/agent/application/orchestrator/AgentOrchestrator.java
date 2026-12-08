@@ -448,6 +448,36 @@ public class AgentOrchestrator {
         return true;
     }
 
+    /**
+     * 같은 프로젝트의 다음 작업이 프리뷰를 이어 받아(저장소 없는 프로젝트) 이 작업이 묻던 저장소 연결이 갈 곳을 잃었을 때.
+     *
+     * <p>프리뷰는 사라진 것이 아니다 — 이 작업물 위에 다음 작업이 고치고 있고, 저장소 연결은 그 작업이 끝날 때 모두를
+     * 담아 다시 묻는다. 그래서 "결정이 없어 정리되었다" 가 아니라 그대로 말하고 작업을 마친다.
+     * {@link #abandonApprovalTaskWithLostPreview} 와 같은 잠금 규율이다.</p>
+     *
+     * @return 마쳤으면 true. 저장소 연결을 묻던 작업이 아니면 false — 부르는 쪽이 원래 정리로 넘어간다
+     */
+    @Transactional
+    public boolean finishApprovalTaskHandedOver(String taskId) {
+        AgentTask task = taskStore.lockTask(taskId);
+        if (task.status() != TaskStatus.WAITING_RESULT_APPROVAL || !isAwaitingRepositoryBinding(task)) {
+            return false;
+        }
+        if (!finishTaskWithoutRepositoryBinding(
+                taskId, "다음 요청이 프리뷰를 이어 받아 저장소 연결은 그 작업에서 다시 묻습니다.")) {
+            return false;
+        }
+        log.info("[AgentOrchestrator] 다음 작업이 프리뷰를 이어 받아 저장소 연결 대기를 마쳤습니다. taskId={}", taskId);
+        agentMessageService.appendAssistant(
+                task.conversationId(),
+                "다음 요청이 이 프리뷰를 이어 받았습니다. 지금까지의 작업물은 그대로이고, "
+                        + "저장소 연결은 그 작업이 끝날 때 다시 묻습니다.",
+                ChatMessageKind.TASK_CLOSED,
+                taskId
+        );
+        return true;
+    }
+
     private String describeHold(Duration hold) {
         if (hold == null || hold.isZero() || hold.isNegative()) {
             return "한동안";
@@ -774,13 +804,16 @@ public class AgentOrchestrator {
      * 태스크의 summary. 화면의 승인 카드와 나란히 놓이지 않으므로 지시문을 그대로 담는다 —
      * 태스크만 조회했을 때 무엇을 기다리는 중인지 알 수 있어야 한다.
      */
+    /**
+     * 태스크 요약이자 타임라인 줄. 타임라인은 이 글을 그대로 보이므로 승인 ID·원시 enum({@code [1695] CHANGE})
+     * 대신 사람이 읽는 유형 이름을 쓴다 — 채팅 안내({@link #buildApprovalChatMessage})와 같은 이유(#457).
+     * 승인 ID 는 태스크의 {@code pendingApprovalId}·승인 탭이 들고 있다.
+     */
     private String buildApprovalSummary(List<Approval> approvals) {
         StringBuilder message = new StringBuilder(APPROVAL_HEADLINE);
         for (Approval approval : approvals) {
-            message.append("\n- [")
-                    .append(approval.getId())
-                    .append("] ")
-                    .append(approval.getType())
+            message.append("\n- ")
+                    .append(ApprovalTypeLabel.of(approval.getType()))
                     .append(": ")
                     .append(approval.getSummary());
         }

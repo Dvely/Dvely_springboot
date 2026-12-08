@@ -1,11 +1,14 @@
 package com.example.dvely.agent.application.service;
 
 import com.example.dvely.agent.application.port.out.LlmMessage;
+import com.example.dvely.chat.application.pin.PreviewPinService;
 import com.example.dvely.chat.domain.model.ChatMessage;
+import com.example.dvely.chat.domain.model.ChatMessagePinLabel;
 import com.example.dvely.chat.domain.repository.ChatMessageRepository;
 import com.example.dvely.chat.domain.value.ChatMessageKind;
 import com.example.dvely.chat.domain.value.ChatRole;
 import java.util.List;
+import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,6 +28,7 @@ public class AgentMessageService {
 
     private final ChatMessageRepository chatMessageRepository;
     private final RequestOutcomeResolver outcomeResolver;
+    private final PreviewPinService previewPinService;
 
     /** 종류를 붙이지 않는 줄(순수 대화 답변 등). */
     @Transactional
@@ -73,9 +77,10 @@ public class AgentMessageService {
     @Transactional(readOnly = true)
     public List<LlmMessage> getConversationContext(Long conversationId) {
         // 전량을 싣던 자리다. 오래 쓴 대화일수록 모든 요청이 비싸졌고 언젠가는 컨텍스트 상한에
-        // 닿았다 — 무엇을 잃는지는 ConversationWindow 참고.
+        // 닿았다 — 무엇을 잃는지는 ConversationWindow 참고. 창이 뒤에서부터 MAX_TURNS 턴이므로 DB 에서 그만큼만
+        // 읽는다(#625). 그 위에 글자 상한을 거는 것은 같다 — 결과는 전량을 읽어 자르던 때와 같다.
         return ConversationWindow.apply(
-                chatMessageRepository.findAllByConversationIdOrderByCreatedAtAsc(conversationId)
+                chatMessageRepository.findLatestByConversationId(conversationId, ConversationWindow.MAX_TURNS)
                         .stream()
                         .map(message -> new LlmMessage(
                                 message.getRole().toStorage(),
@@ -107,16 +112,19 @@ public class AgentMessageService {
      */
     @Transactional(readOnly = true)
     public List<LlmMessage> getUserIntentHistory(Long conversationId) {
+        // 창이 사용자 발화 MAX_TURNS 개라 DB 에서 그만큼만 읽는다(#625). 지난 요청마다 결과를 묻는 조회(pastLabel)도
+        // 창 밖의 발화에는 더 나가지 않는다 — 예전에는 대화의 모든 사용자 발화에 대해 물은 뒤 잘랐다.
         List<ChatMessage> userMessages = chatMessageRepository
-                .findAllByConversationIdOrderByCreatedAtAsc(conversationId)
-                .stream()
-                .filter(message -> message.getRole() == ChatRole.USER)
-                .toList();
+                .findLatestByConversationIdAndRole(conversationId, ChatRole.USER, ConversationWindow.MAX_TURNS);
         if (userMessages.isEmpty()) {
             return List.of();
         }
 
         int last = userMessages.size() - 1;
+        // 프리뷰에서 짚은 곳(§16.6): 지금 요청에는 블록 전체를, 지난 요청에는 몇 곳이었는지만 붙인다. 지난 요청의
+        // 블록까지 실으면 대화 창의 글자 상한을 짚기 기술이 먹는다(마지막 턴은 상한을 넘어도 남는다 — ConversationWindow).
+        Map<Long, List<ChatMessagePinLabel>> pinned = previewPinService.labelsOf(
+                userMessages.stream().map(ChatMessage::getId).filter(java.util.Objects::nonNull).toList());
         // 표시를 먼저 붙이고 그다음에 자른다. 순서가 반대면 창 안의 마지막 턴에 [지금 처리할
         // 요청] 이 붙어, 이미 처리된 옛 요청이 새 요청으로 둔갑한다.
         return ConversationWindow.apply(java.util.stream.IntStream.range(0, userMessages.size())
@@ -124,8 +132,20 @@ public class AgentMessageService {
                         ChatRole.USER.toStorage(),
                         (index == last ? CURRENT_REQUEST_LABEL : pastLabel(userMessages.get(index).getTaskId()))
                                 + userMessages.get(index).getContent()
+                                + pinsOf(userMessages.get(index), index == last, pinned)
                 ))
                 .toList());
+    }
+
+    private String pinsOf(ChatMessage message, boolean current, Map<Long, List<ChatMessagePinLabel>> pinned) {
+        List<ChatMessagePinLabel> labels = pinned.get(message.getId());
+        if (labels == null || labels.isEmpty()) {
+            return "";
+        }
+        if (!current) {
+            return "\n(프리뷰에서 " + labels.size() + "곳 짚음)";
+        }
+        return previewPinService.promptFor(message.getId()).map(block -> "\n\n" + block).orElse("");
     }
 
     /**

@@ -4,6 +4,7 @@ import com.example.dvely.agent.application.dto.AgentStep;
 import com.example.dvely.agent.application.exception.AgentIterationLimitException;
 import com.example.dvely.agent.application.exception.AgentTokenBudgetExceededException;
 import com.example.dvely.agent.application.exception.CodeAgentExecutionException;
+import com.example.dvely.agent.application.logging.AgentLogText;
 import com.example.dvely.agent.application.port.out.LlmToolPort;
 import com.example.dvely.agent.infrastructure.llm.LlmToolRouter;
 import com.example.dvely.agent.application.port.out.LlmToolResponse;
@@ -13,16 +14,20 @@ import com.example.dvely.agent.domain.value.AiModelOptions;
 import com.example.dvely.agent.domain.value.AiProvider;
 import com.example.dvely.agent.infrastructure.config.AiProperties;
 import com.example.dvely.agent.infrastructure.codingagent.CodingAgentWorkspaceBridge;
+import com.example.dvely.agentskill.application.AgentSkillService;
 import com.example.dvely.agent.infrastructure.docker.DockerContainerService;
 import com.example.dvely.common.exception.LlmProviderException;
+import com.example.dvely.common.limit.UserLimitExceededException;
 import com.example.dvely.preview.application.result.PreviewSessionInfo;
 import com.example.dvely.preview.application.service.PreviewRuntimeLauncher;
 import com.example.dvely.preview.application.service.PreviewServeException;
 import com.example.dvely.preview.application.service.PreviewSessionService;
 import com.example.dvely.preview.application.service.PreviewWorkspaceService;
 import com.example.dvely.template.domain.model.Template;
+import com.example.dvely.agent.infrastructure.docker.ContainerFileWriteException;
+import com.example.dvely.agent.infrastructure.docker.ContainerFileWriter;
 import com.example.dvely.agent.infrastructure.docker.ContainerPaths;
-import java.util.Base64;
+import com.example.dvely.chat.application.pin.PreviewPinService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -61,6 +66,8 @@ public class CodeAgentService {
 
     // How many recent tool calls to keep as the failure's log excerpt when the round budget runs out.
     private static final int PROGRESS_TRACE_TAIL = 12;
+    // Cap for the command/path inside one trace line. Same length the trace always used.
+    private static final int TRACE_INPUT_MAX_CHARS = 120;
 
     private final LlmToolRouter           llmToolRouter;
     private final DockerContainerService  dockerService;
@@ -71,6 +78,12 @@ public class CodeAgentService {
     private final TemplateSeedingService  templateSeedingService;
     private final AiProperties            aiProperties;
     private final CodingAgentWorkspaceBridge codingAgentWorkspaceBridge;
+    private final ContainerFileWriter     containerFileWriter;
+    private final PreviewPinService       previewPinService;
+    private final PreviewPinSourceFinder  previewPinSourceFinder;
+    private final CodingAgentActivityLog  codingAgentActivityLog;
+    private final PreviewSnapshotService  previewSnapshotService;
+    private final AgentSkillService       agentSkillService;
 
     private static final String SYSTEM_PROMPT = """
             You are an expert full-stack developer working inside a Docker container (node:20-alpine).
@@ -183,8 +196,13 @@ public class CodeAgentService {
                               String taskId,
                               AiModelOptions modelOptions) {
         String instruction = step.parameters().getOrDefault("instruction", "");
-        log.info("[CodeAgent] 실행 시작 | userId={} provider={} projectId={} instruction={}", userId, provider, projectId, instruction);
+        log.info("[CodeAgent] 실행 시작 | userId={} provider={} projectId={} instruction={}",
+                userId, provider, projectId, AgentLogText.instruction(instruction));
 
+        // 저장소 없는 프로젝트는 앞 작업이 만든 앱이 프리뷰 컨테이너 안에만 있다. 새 빈 컨테이너가 아니라 그것을 이어 받는다
+        if (projectId != null && !previewWorkspaceService.hasSourceRepository(userId, projectId)) {
+            previewSessionService.adoptProjectPreview(taskId);
+        }
         PreviewSessionInfo previewSession = previewSessionService.acquire(taskId);
         String containerId = previewSession.containerId();
 
@@ -200,6 +218,12 @@ public class CodeAgentService {
         if (seededTemplate.isPresent()) {
             instruction = withTemplateContext(instruction, seededTemplate.get());
         }
+        // 사용자가 프리뷰에서 짚은 곳(§16.6). 계획이 지시를 고쳐 쓰면서 요소 정보를 빠뜨려도 여기서는 빠지지 않는다
+        instruction = withPreviewPins(instruction, taskId, containerId);
+        // 맺음말은 사람에게 그대로 보인다. 계획이 한국어 요청을 영어 지시로 옮겨도 한국어로 답하게
+        instruction = ReplyLanguage.append(instruction, step.parameters().getOrDefault("userSummary", ""));
+        // 고치기 전 앱 파일을 떠 둔다. 바뀐 화면을 본 사람이 "되돌리기" 를 고를 수 있게(저장소 없는 프로젝트)
+        previewSnapshotService.take(taskId, containerId);
 
         try {
             // GLM shares OpenAI's loop rather than getting its own: OpenRouter returns
@@ -216,13 +240,31 @@ public class CodeAgentService {
                 // bind-mounted host checkout, while everything here drives tools inside the running
                 // preview container. The bridge carries the project across and back, so the rest of
                 // the step — preview launch, diff, push — sees the same /workspace/app it always has.
-                case CLAUDE_CODE, CODEX ->
-                        codingAgentWorkspaceBridge.run(containerId, userId, provider, instruction);
+                // 도는 동안 한 일(읽기·고치기·명령)은 태스크 이벤트로 남아 타임라인에 바로 보인다(#600)
+                // 기본 스킬(#725)은 사용자가 끄지 않았으면 붙는다. 파일과 "읽고 따르라" 는 안내가 함께 간다
+                case CLAUDE_CODE, CODEX -> codingAgentWorkspaceBridge.run(
+                        containerId, userId, provider, instruction, codingAgentActivityLog.forTask(taskId),
+                        agentSkillService.skillsFor(userId));
             };
 
             // 세션은 PROVISIONING 으로 만들어져 있다. 서버가 실제로 뜬 뒤에만 ACTIVE 로 올려야
             // FE 가 "열면 보인다"는 계약대로 iframe 을 붙일 수 있다. 실패하면 PROVISIONING 인 채
             // 두지 않고 사유와 함께 FAILED 로 닫는다 — 안 그러면 FE 가 준비 중 화면을 무한히 돈다.
+            // API 루프는 모델이 컨테이너 안에서 직접 빌드한다(시스템 프롬프트가 시킨다). 코딩 에이전트는 자기
+            // 컨테이너(레지스트리가 막혀 있다)에서 빌드하지 못하고, 다리는 반입 뒤 npm install 만 한다 — 그래서 Vite
+            // 같은 빌드형 앱은 dist 가 없어 "빌드 결과 디렉터리를 찾지 못했습니다" 로 실패했다(2026-11-30 실측).
+            // build 스크립트가 있으면 여기서 빌드한다. 실패는 아래 빌드실패 경로(분석·재시도)로 간다
+            if (provider.isCodingAgent()) {
+                try {
+                    previewWorkspaceService.buildIfConfigured(containerId);
+                } catch (RuntimeException buildFailure) {
+                    // 아래 서빙 실패처럼 세션을 닫는다. PROVISIONING 으로 두면 재시도가 새 세션을 또 만들어, 서빙
+                    // 단계가 같은 태스크의 준비 중 세션 둘을 만나 깨졌다(markServing 단일 결과 조회)
+                    previewSessionService.markServeFailed(taskId, "프로젝트 빌드에 실패했습니다. 고쳐서 다시 빌드합니다.");
+                    throw buildFailure;
+                }
+            }
+            codingAgentActivityLog.previewStarting(taskId);
             try {
                 // 에이전트가 만든 코드도 런타임 타입에 맞춰 서빙한다(정적/NODE_SERVER/JAVA).
                 previewRuntimeLauncher.launch(projectId, containerId);
@@ -277,6 +319,10 @@ public class CodeAgentService {
             // 서버 시작/응답 실패는 빌드 실패가 아니다(코드 재생성으로 안 고쳐진다) — 빌드실패
             // 분석/재시도로 흘려보내지 않고 그대로 올려, AgentPlanExecutor 가 태스크를 한 번에
             // 실패로 닫게 한다(재시도로 예산을 태우지 않는다).
+            throw e;
+        } catch (UserLimitExceededException e) {
+            // 서버 전체 코딩 에이전트 상한(#624) — 아무것도 바꾸기 전에 거절된 것이다. 아래로 흘리면 빌드 로그를 분석해
+            // "빌드가 완료되지 않았습니다" 로 닫히고 상한 안내가 사라진다. AgentPlanExecutor 가 문장 그대로 남긴다.
             throw e;
         } catch (Exception e) {
             log.error("[CodeAgent] 실패 | userId={} containerId={}", userId, containerId, e);
@@ -337,6 +383,16 @@ public class CodeAgentService {
                 .append(instruction);
 
         return prompt.toString();
+    }
+
+    /**
+     * 태스크를 낳은 사용자 발화에 짚은 곳이 있으면 지시 뒤에 붙인다. 화면 글은 그 블록의 펜스 안에만 있다. 소스 후보는 이 작업의
+     * 프리뷰 컨테이너 작업 공간에서 찾는다(§16.7) — 기기 공유 짚기처럼 에이전트가 먼저 열어 볼 곳이다.
+     */
+    private String withPreviewPins(String instruction, String taskId, String containerId) {
+        return previewPinService.promptForTask(taskId, places -> previewPinSourceFinder.find(containerId, places))
+                .map(block -> instruction + "\n\n" + block)
+                .orElse(instruction);
     }
 
     public record CodeResult(String previewUrl, String summary) {}
@@ -458,10 +514,13 @@ public class CodeAgentService {
                 + result.substring(result.length() - (MAX_TOOL_RESULT_CHARS - TOOL_RESULT_HEAD_CHARS));
     }
 
+    /**
+     * 실패했을 때 사용자에게 로그 발췌로 보이는 한 줄이다. 예전에는 input 의 앞 120자를 그대로 넣어서
+     * {@code write_file} 이면 파일 내용 앞부분이 실렸다(#617). 로그와 같은 요약을 쓴다.
+     */
     private String traceEntry(int round, ToolCall tc) {
-        String input = String.valueOf(tc.input());
         return "round " + round + ": " + tc.name() + " "
-                + (input.length() > 120 ? input.substring(0, 120) + "..." : input);
+                + AgentLogText.toolInput(tc.name(), tc.input(), TRACE_INPUT_MAX_CHARS, TRACE_INPUT_MAX_CHARS);
     }
 
     private String recentTrace(List<String> trace) {
@@ -545,21 +604,29 @@ public class CodeAgentService {
                 || normalized.contains("bun run build");
     }
 
+    /**
+     * 실패는 반드시 "파일 작성 실패" 로 모델에게 돌려준다(#617). 예전에는 exec 의 종료 코드를 보지 않아, 96KiB 를
+     * 넘어 쓰기가 실패해도 모델은 "파일 작성 완료" 를 받고 다음 단계로 넘어갔다.
+     */
     private String writeFile(String containerId, String path, String content) {
         try {
-            String base64 = Base64.getEncoder().encodeToString(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            String dir = path.contains("/") ? path.substring(0, path.lastIndexOf('/')) : "/";
-            dockerService.exec(containerId, "mkdir -p '" + dir + "'");
-            dockerService.exec(containerId,
-                    "node -e \"require('fs').writeFileSync('" + path + "', Buffer.from('" + base64 + "', 'base64').toString('utf8'))\"");
-            return "파일 작성 완료: " + path;
-        } catch (Exception e) {
+            return "파일 작성 완료: " + containerFileWriter.write(containerId, path, content);
+        } catch (ContainerFileWriteException e) {
+            log.warn("[CodeAgent] 파일 작성 실패 | path={} reason={}",
+                    AgentLogText.clip(path, AgentLogText.PATH_MAX_CHARS), e.getMessage());
             return "파일 작성 실패: " + e.getMessage();
+        } catch (RuntimeException e) {
+            // 쓰기 경로의 예외는 ContainerFileWriter 가 모두 감싼다. 여기 오면 버그라 서버 로그에는 스택을 남기고,
+            // 모델에게는 메시지가 무엇인지 모르므로 종류만 돌려준다. 실행 전체를 실패시키지는 않는다.
+            log.warn("[CodeAgent] 파일 작성 중 예상하지 못한 오류 | path={}",
+                    AgentLogText.clip(path, AgentLogText.PATH_MAX_CHARS), e);
+            return "파일 작성 실패: 예상하지 못한 오류(" + e.getClass().getSimpleName() + ")";
         }
     }
 
+    /** input 을 통째로 남기면 write_file 의 파일 내용(.env 의 비밀값 포함)이 로그에 남는다(#617). */
     private void logToolCallResult(ToolCall tc, String result) {
-        String truncated = result.length() > 300 ? result.substring(0, 300) + "..." : result;
-        log.info("[CodeAgent] tool_call={} input={} → result={}", tc.name(), tc.input(), truncated);
+        log.info("[CodeAgent] tool_call={} input={} → result={}",
+                tc.name(), AgentLogText.toolInput(tc.name(), tc.input()), AgentLogText.toolResult(tc.name(), result));
     }
 }

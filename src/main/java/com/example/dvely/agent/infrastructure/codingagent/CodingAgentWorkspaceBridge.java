@@ -1,6 +1,8 @@
 package com.example.dvely.agent.infrastructure.codingagent;
 
+import com.example.dvely.agent.application.port.out.CodingAgentActivity;
 import com.example.dvely.agent.application.port.out.CodingAgentResult;
+import com.example.dvely.agent.application.port.out.CodingAgentSkills;
 import com.example.dvely.agent.domain.value.AiProvider;
 import com.example.dvely.agent.infrastructure.docker.ContainerPaths;
 import com.example.dvely.agent.infrastructure.docker.DockerContainerService;
@@ -10,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -56,21 +59,60 @@ public class CodingAgentWorkspaceBridge {
 
     private final DockerContainerService dockerService;
     private final CodingAgentExecutionService executionService;
+    private final CodingAgentCapacity capacity;
 
     /**
      * Runs a coding agent against the preview container's project and leaves the result in place.
      *
+     * <p>A server-wide slot (#624) is taken before anything is copied, so a refused run has changed
+     * nothing, and given back as soon as the agent's container is gone. The copy back and the
+     * reinstall that follow run in the preview container, which the preview limit already counts —
+     * holding the slot through a multi-minute {@code npm install} would only turn other users away.</p>
+     *
      * @return the agent's closing text, which the CODE step shows the user
+     * @throws com.example.dvely.common.limit.UserLimitExceededException when every slot is taken
      */
     public String run(String containerId, Long userId, AiProvider provider, String instruction) {
+        return run(containerId, userId, provider, instruction, null);
+    }
+
+    /** @param onActivity what the agent does while it runs (#600), or {@code null} to ignore it */
+    public String run(String containerId, Long userId, AiProvider provider, String instruction,
+                      Consumer<CodingAgentActivity> onActivity) {
+        return run(containerId, userId, provider, instruction, onActivity, CodingAgentSkills.NONE);
+    }
+
+    /**
+     * @param skills the default skills for this run (#725). When there are any, the CLI gets them
+     *               staged and the prompt tells the agent where they are and to follow them
+     */
+    public String run(String containerId, Long userId, AiProvider provider, String instruction,
+                      Consumer<CodingAgentActivity> onActivity, CodingAgentSkills skills) {
+        CodingAgentSkills runSkills = skills == null ? CodingAgentSkills.NONE : skills;
+        CodingAgentCapacity.Slot slot = capacity.acquire(userId);
+        try {
+            return runHoldingSlot(slot, containerId, userId, provider, instruction, onActivity, runSkills);
+        } finally {
+            slot.close();
+        }
+    }
+
+    private String runHoldingSlot(CodingAgentCapacity.Slot slot, String containerId, Long userId,
+                                  AiProvider provider, String instruction,
+                                  Consumer<CodingAgentActivity> onActivity, CodingAgentSkills skills) {
         Path hostWorkspace = createHostWorkspace();
         try {
             copyOut(containerId, hostWorkspace);
 
             // The agent's container mounts this directory at /workspace, so the project sits at
             // /workspace/app for it too — the same path every other step in the pipeline uses.
-            CodingAgentResult result = executionService.run(
-                    userId, provider, prompt(instruction), hostWorkspace.toString());
+            CodingAgentResult result;
+            try {
+                result = executionService.run(userId, provider, prompt(provider, instruction, skills),
+                        hostWorkspace.toString(), onActivity, skills);
+            } finally {
+                slot.close();
+            }
 
             if (!result.success()) {
                 // Nothing is copied back on failure, timeout included. A timeout in particular can
@@ -107,25 +149,98 @@ public class CodingAgentWorkspaceBridge {
     /**
      * The agent gets a free-form prompt rather than the tool loop's system prompt, so the two
      * conventions the rest of the pipeline depends on have to be stated here or they do not hold.
+     *
+     * <p>It also has to describe the room the agent is actually in. "Install dependencies if you
+     * need them" used to be here, but neither agent can: Claude Code's {@code acceptEdits} refuses
+     * {@code npm install}, and the dev and prod egress allowlists do not include the registry. The
+     * install happens after the run anyway ({@link #reinstallDependencies}). Measured on Claude
+     * Code 2.1.316 (#600 PR-3): the agent spent turns on a heredoc write and a {@code node --check}
+     * that were refused, then told the owner it "could not get permission to run a check".</p>
      */
-    private String prompt(String instruction) {
+    static String prompt(AiProvider provider, String instruction) {
+        return prompt(provider, instruction, CodingAgentSkills.NONE);
+    }
+
+    static String prompt(AiProvider provider, String instruction, CodingAgentSkills skills) {
         return """
                 The project is at %s. Work only inside that directory — everything after you (the
                 preview, the change diff, the repository push, the deploy) looks there and nowhere
                 else, so files written elsewhere are silently lost.
 
-                Implement what is requested, completely. Install dependencies if you need them.
-                Do NOT start a preview or development server: serving is handled after you finish.
-
+                Implement what is requested, completely. If you need a package, add it to
+                package.json — dependencies are installed after you finish, so do not install them
+                yourself. Do NOT start a preview or development server: serving is handled after you
+                finish. A plain HTML/CSS/JS page needs no package.json at all; do not add one just to
+                serve files.
+                %s%s
                 When you are done, reply with a short summary for the person who asked — the owner
                 of the app, not a developer. Say what the app can do now, in plain terms. Do not
-                mention file paths, frameworks, containers, or build output. Write the summary in
-                the language the request below is written in (Korean if you cannot tell) — it is
+                mention file paths, frameworks, containers, or build output, and do not describe what
+                you could or could not run here: the app is built and opened in the preview right
+                after you finish. Write the summary in the language the request below names for the
+                reply, or else the language it is written in (Korean if you cannot tell) — it is
                 shown to that person as-is.
 
                 Request:
                 %s
-                """.formatted(ContainerPaths.APP_DIR, instruction);
+                """.formatted(ContainerPaths.APP_DIR, toolsNote(provider), skillsNote(provider, skills), instruction);
+    }
+
+    /**
+     * What the default skills are and what to do with them (#725). Empty when there are none, so a
+     * run with skills switched off gets the prompt it always had.
+     *
+     * <p>Claude Code is told where each file is and to open it with Read: under {@code --bare} it
+     * shows the model no skill at all, so without the paths it would never open them (see
+     * {@link CodingAgentSkillLayout}). Codex lists the skills it found itself, path included, so
+     * naming them is enough.</p>
+     *
+     * <p>{@code frontend-design} is written for a designer who can ask the client; this run cannot
+     * ask anyone, so the note turns "confirm with the client" into "decide and say what you chose".</p>
+     */
+    private static String skillsNote(AiProvider provider, CodingAgentSkills skills) {
+        if (skills.isEmpty()) {
+            return "";
+        }
+        String how;
+        if (provider == AiProvider.CLAUDE_CODE) {
+            StringBuilder files = new StringBuilder();
+            for (String name : skills.names()) {
+                files.append("- ").append(name).append(": ")
+                        .append(CodingAgentSkillLayout.skillFile(provider, name)).append('\n');
+            }
+            how = "read each skill file in full with the Read tool and follow it:\n" + files;
+        } else {
+            how = "open each of these skills from your skills list, read it in full and follow it.\n";
+        }
+        return """
+
+                This run comes with default skills: %s.
+                Before you create or change any page, component or style, %s\
+                This is a one-shot, non-interactive run, and nobody can answer a question. Where a
+                skill says to confirm something with the client, decide yourself, and mention the
+                choice in one short sentence of your closing summary.
+                """.formatted(String.join(", ", skills.names()), how);
+    }
+
+    /**
+     * What this agent's own tools allow, where it differs from what the agent would assume. Only
+     * Claude Code needs one: its permission mode lets it read, list and edit, refuses shell writes
+     * and most other commands, and allows {@code node --check} (a syntax check that runs nothing —
+     * see {@code qeploy.coding-agent.claude.argv-prefix}). Codex runs its shell unrestricted inside
+     * the container.
+     */
+    private static String toolsNote(AiProvider provider) {
+        if (provider != AiProvider.CLAUDE_CODE) {
+            return "";
+        }
+        return """
+
+                Create and change files with the Edit tool (an empty old_string creates a new file).
+                Shell commands that write files — redirection, heredocs, scripts — are refused here,
+                and so are most other commands. Reading and listing files works, and
+                `node --check <file>` checks a script's syntax without running it.
+                """;
     }
 
     private Path createHostWorkspace() {

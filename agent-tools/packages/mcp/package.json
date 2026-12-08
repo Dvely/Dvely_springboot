@@ -1,6 +1,6 @@
 {
   "name": "@qeploy/mcp",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "MCP server exposing Qeploy to coding agents",
   "type": "module",
   "main": "src/index.js",
@@ -24,7 +24,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.30.0",
-    "@qeploy/client": "0.1.2"
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@qeploy/client": "0.2.0"
   }
 }

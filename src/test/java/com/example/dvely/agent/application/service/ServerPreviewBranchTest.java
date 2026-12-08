@@ -13,7 +13,15 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.example.dvely.agent.application.dto.AgentPlan;
+import com.example.dvely.agent.application.dto.AgentStep;
+import com.example.dvely.agent.domain.value.AgentType;
+import com.example.dvely.agent.domain.value.AiProvider;
 import com.example.dvely.agent.infrastructure.docker.DockerContainerService;
+import com.example.dvely.agent.infrastructure.git.ServerGitPublisher.Request;
+import com.example.dvely.agent.infrastructure.store.TaskStore;
+import java.util.Map;
+import org.mockito.ArgumentCaptor;
 import com.example.dvely.agent.infrastructure.git.ServerGitProperties;
 import com.example.dvely.agent.infrastructure.git.ServerGitPublisher;
 import com.example.dvely.agent.infrastructure.git.ServerGitPublisher.ProtectedChangeRequiresApprovalException;
@@ -29,13 +37,32 @@ class ServerPreviewBranchTest {
     private final ServerGitPublisher publisher = mock(ServerGitPublisher.class);
     private final ServerPushLedger ledger = mock(ServerPushLedger.class);
     private final DockerContainerService docker = mock(DockerContainerService.class);
+    private final TaskStore taskStore = mock(TaskStore.class);
     private final ServerPreviewBranch branch = new ServerPreviewBranch(
             mock(ServerGitProperties.class), publisher, docker,
-            mock(UserRepository.class), mock(AuthCommandService.class), ledger);
+            mock(UserRepository.class), mock(AuthCommandService.class), ledger, new AgentCommitMessage(taskStore));
 
     @org.junit.jupiter.api.BeforeEach
     void noMarkerByDefault() {
         when(docker.exec(any(), any())).thenReturn("");
+    }
+
+    // ---------------------------------------------------------------- 커밋 메시지(#599)
+
+    @Test
+    void theCommitCarriesThePlansSummaryAndTheTaskTrailer() {
+        when(taskStore.getPlan("task-1")).thenReturn(new AgentPlan(List.of(new AgentStep(AgentType.CODE,
+                Map.of("instruction", "Build a todo app", "userSummary", "할 일 앱을 만듭니다"))),
+                "reason", AiProvider.ANTHROPIC, 11L));
+        when(publisher.publish(any(), any(), anyBoolean(), any(), any()))
+                .thenReturn(new Published(Optional.empty(), ObjectId.zeroId()));
+
+        branch.publish("c", "t", "u", "octo/app", "task-1", false, Optional.empty(), false);
+
+        ArgumentCaptor<Request> request = ArgumentCaptor.forClass(Request.class);
+        verify(publisher).publish(request.capture(), any(), anyBoolean(), any(), any());
+        org.assertj.core.api.Assertions.assertThat(request.getValue().commitMessage())
+                .isEqualTo("할 일 앱을 만듭니다\n\nQeploy-Task: task-1\n");
     }
 
     // ---------------------------------------------------------------- 준비 시점 base(#523)
