@@ -30,6 +30,7 @@ import com.example.dvely.agent.domain.value.AgentType;
 import com.example.dvely.agent.domain.value.AiProvider;
 import com.example.dvely.agent.infrastructure.config.AiProperties;
 import com.example.dvely.agent.infrastructure.codingagent.CodingAgentWorkspaceBridge;
+import com.example.dvely.agentskill.application.AgentSkillService;
 import com.example.dvely.agent.infrastructure.docker.ContainerFileWriteException;
 import com.example.dvely.agent.infrastructure.docker.ContainerFileWriter;
 import com.example.dvely.agent.infrastructure.docker.ContainerGitCredentials;
@@ -92,6 +93,12 @@ class CodeAgentServiceTest {
     // 실제 쓰기(tar·exec)는 ContainerFileWriterTest 와 도커 통합 테스트가 본다. 여기서는 결과가 모델에게 어떻게 가는지만.
     @Mock private ContainerFileWriter containerFileWriter;
     @Mock private CodingAgentWorkspaceBridge codingAgentWorkspaceBridge;
+    // 스텁하지 않으면 Optional.empty() — 프리뷰에서 짚은 곳이 없는 요청과 같은 경로다.
+    @Mock private com.example.dvely.chat.application.pin.PreviewPinService previewPinService;
+    @Mock private PreviewPinSourceFinder previewPinSourceFinder;
+    @Mock private CodingAgentActivityLog codingAgentActivityLog;
+    @Mock private PreviewSnapshotService previewSnapshotService;
+    @Mock private AgentSkillService agentSkillService;
 
     private CodeAgentService service;
 
@@ -123,7 +130,12 @@ class CodeAgentServiceTest {
                 templateSeedingService,
                 aiProperties,
                 codingAgentWorkspaceBridge,
-                containerFileWriter
+                containerFileWriter,
+                previewPinService,
+                previewPinSourceFinder,
+                codingAgentActivityLog,
+                previewSnapshotService,
+                agentSkillService
         );
         when(previewSessionService.acquire(TASK_ID)).thenReturn(previewSession());
         // Lenient because each test drives one provider and leaves the other two routes unused.
@@ -366,6 +378,34 @@ class CodeAgentServiceTest {
     }
 
     @Test
+    void servesAStaticRootWhosePackageJsonHasNoBuildScript() {
+        // 2026-11-29 실측: Claude Code 가 정적 카페 페이지에 "start": "serve ." 만 있는 package.json 을 붙였다.
+        // package.json 이 있다는 것만으로 빌드가 필요한 루트로 보고 빼서 "빌드 결과물 없음" 으로 실패했다
+        when(claudeToolPort.completeWithTools(anyString(), anyList(), anyList(), any()))
+                .thenReturn(textResponse("카페 메뉴 페이지를 만들었습니다."));
+        when(dockerService.exec(eq(CONTAINER_ID), anyString())).thenAnswer(invocation -> {
+            String command = invocation.getArgument(1);
+            if (command.contains("serve_ready")) {
+                return "serve_ready=yes";
+            }
+            if (command.startsWith("find /workspace -name 'index.html'")) {
+                return "/workspace/app/index.html\n";
+            }
+            if (command.startsWith("[ -f ")) {
+                return command.contains("/workspace/app/package.json") ? "exists" : "missing";
+            }
+            if (command.startsWith("node -e") && command.contains("'/workspace/app'")) {
+                return "static";
+            }
+            return "missing";
+        });
+
+        service.execute(step(), AiProvider.ANTHROPIC, USER_ID, null, TASK_ID);
+
+        verify(dockerService).exec(eq(CONTAINER_ID), contains("npx serve -s /workspace/app"));
+    }
+
+    @Test
     void skipsTheSourceRootAndTakesTheBuildOutputWhenBothCarryAnIndexHtml() {
         // The realistic Vite layout once a build has run under a directory the known-name check
         // does not cover: both /workspace/web and /workspace/web/output hold an index.html, and
@@ -459,13 +499,158 @@ class CodeAgentServiceTest {
         // 닫혀 사용자는 기다리면 된다는 것을 모르고, 재시도 예산만 탄다.
         UserLimitExceededException full = new UserLimitExceededException(
                 ErrorCode.CODING_AGENT_CAPACITY_EXCEEDED, "지금은 서버의 코딩 에이전트가 모두 사용 중이라 실행하지 못했습니다.");
-        when(codingAgentWorkspaceBridge.run(CONTAINER_ID, USER_ID, AiProvider.CLAUDE_CODE, "투두 앱을 만들어줘"))
+        when(codingAgentWorkspaceBridge.run(eq(CONTAINER_ID), eq(USER_ID), eq(AiProvider.CLAUDE_CODE), eq("투두 앱을 만들어줘"), any(), any()))
                 .thenThrow(full);
 
         assertThatThrownBy(() -> execute(AiProvider.CLAUDE_CODE)).isSameAs(full);
 
         verify(buildFailureAnalyzer, never()).analyze(anyString());
         verify(previewSessionService, never()).markServing(anyString());
+    }
+
+    /**
+     * 사용자가 프리뷰에서 짚은 곳(§16.6)은 계획이 쓴 지시 뒤에 그대로 붙어 코딩 에이전트에게 간다. 계획 모델이 지시를
+     * 고쳐 쓰면서 선택자·글을 빠뜨려도 CODE 에서는 빠지지 않는다.
+     */
+    @Test
+    void thePlacesPinnedInThePreviewFollowThePlannersInstruction() {
+        String block = "## 프리뷰에서 짚은 곳\n\n- 짚은 요소: `<button>` · `#profile > button.save`\n";
+        when(previewPinService.promptForTask(eq(TASK_ID), any())).thenReturn(java.util.Optional.of(block));
+        UserLimitExceededException stop = new UserLimitExceededException(
+                ErrorCode.CODING_AGENT_CAPACITY_EXCEEDED, "멈춤");
+        when(codingAgentWorkspaceBridge.run(eq(CONTAINER_ID), eq(USER_ID), eq(AiProvider.CLAUDE_CODE), eq("투두 앱을 만들어줘\n\n" + block), any(), any()))
+                .thenThrow(stop);
+
+        assertThatThrownBy(() -> execute(AiProvider.CLAUDE_CODE)).isSameAs(stop);
+    }
+
+    /** 기본 스킬(#725): 사용자 설정이 정한 스킬이 그대로 코딩 에이전트 실행으로 간다. 지시는 건드리지 않는다. */
+    @Test
+    void theUsersDefaultSkillsGoWithTheCodingAgentRun() {
+        com.example.dvely.agent.application.port.out.CodingAgentSkills skills =
+                new com.example.dvely.agent.application.port.out.CodingAgentSkills(List.of(
+                        new com.example.dvely.agent.application.port.out.CodingAgentSkills.Skill(
+                                "frontend-design", Map.of("SKILL.md", "---\nname: frontend-design\n---\n"))));
+        when(agentSkillService.skillsFor(USER_ID)).thenReturn(skills);
+        UserLimitExceededException stop = new UserLimitExceededException(
+                ErrorCode.CODING_AGENT_CAPACITY_EXCEEDED, "멈춤");
+        when(codingAgentWorkspaceBridge.run(eq(CONTAINER_ID), eq(USER_ID), eq(AiProvider.CODEX), eq("투두 앱을 만들어줘"),
+                any(), org.mockito.ArgumentMatchers.same(skills)))
+                .thenThrow(stop);
+
+        assertThatThrownBy(() -> execute(AiProvider.CODEX)).isSameAs(stop);
+    }
+
+    /**
+     * 코딩 에이전트는 자기 컨테이너에서 빌드하지 못한다 — 반입 뒤 build 스크립트가 있으면 프리뷰 컨테이너에서 빌드하고 나서
+     * 서빙한다. 안 그러면 Vite 앱은 dist 가 없어 실패했다(2026-11-30 실측).
+     */
+    @Test
+    void aCodingAgentRunIsBuiltInThePreviewContainerBeforeItIsServed() {
+        when(codingAgentWorkspaceBridge.run(eq(CONTAINER_ID), eq(USER_ID), eq(AiProvider.CLAUDE_CODE), anyString(), any(), any()))
+                .thenReturn("만들었습니다");
+        when(dockerService.exec(eq(CONTAINER_ID), contains("s.build?'yes':'no'"))).thenReturn("yes");
+        when(dockerService.execWithExitCode(eq(CONTAINER_ID), contains("npm run build")))
+                .thenReturn(new com.example.dvely.agent.infrastructure.docker.DockerContainerService.ExecResult(1, "boom"));
+
+        assertThatThrownBy(() -> execute(AiProvider.CLAUDE_CODE)).isNotNull();
+
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(codingAgentWorkspaceBridge, dockerService);
+        order.verify(codingAgentWorkspaceBridge).run(eq(CONTAINER_ID), eq(USER_ID), eq(AiProvider.CLAUDE_CODE), anyString(), any(), any());
+        order.verify(dockerService).execWithExitCode(eq(CONTAINER_ID), contains("npm run build"));
+        verify(codingAgentActivityLog, never()).previewStarting(TASK_ID);
+        // 준비 중 세션을 남기지 않는다 — 남기면 재시도의 새 세션과 겹쳐 서빙 단계가 깨진다
+        verify(previewSessionService).markServeFailed(eq(TASK_ID), anyString());
+    }
+
+    /** API 루프에는 스킬이 붙지 않으므로 설정을 읽지도 않는다. */
+    @Test
+    void theToolLoopNeverAsksForSkills() {
+        UserLimitExceededException stop = new UserLimitExceededException(
+                ErrorCode.CODING_AGENT_CAPACITY_EXCEEDED, "멈춤");
+        when(claudeToolPort.completeWithTools(anyString(), anyList(), anyList(), any())).thenThrow(stop);
+
+        assertThatThrownBy(() -> execute(AiProvider.ANTHROPIC)).isSameAs(stop);
+
+        verify(agentSkillService, never()).skillsFor(any());
+    }
+
+    /**
+     * 계획 모델이 한국어 요청을 영어 지시로 옮겨도(2026-11-26 실측) 맺음말은 한국어로 — 승인 카드 문장(userSummary)의 말을
+     * 지시 끝에 못박는다.
+     */
+    @Test
+    void anEnglishInstructionForAKoreanRequestAsksForAKoreanSummary() {
+        UserLimitExceededException stop = new UserLimitExceededException(
+                ErrorCode.CODING_AGENT_CAPACITY_EXCEEDED, "멈춤");
+        org.mockito.ArgumentCaptor<String> instruction = org.mockito.ArgumentCaptor.forClass(String.class);
+        when(codingAgentWorkspaceBridge.run(eq(CONTAINER_ID), eq(USER_ID), eq(AiProvider.CLAUDE_CODE), instruction.capture(), any(), any()))
+                .thenThrow(stop);
+        AgentStep step = new AgentStep(AgentType.CODE, Map.of(
+                "instruction", "Create a new single-page project with a title and a button.",
+                "userSummary", "\"진행 표시 확인\" 제목과 \"시작\" 버튼이 있는 페이지를 만듭니다"));
+
+        assertThatThrownBy(() -> service.execute(step, AiProvider.CLAUDE_CODE, USER_ID, null, TASK_ID)).isSameAs(stop);
+
+        assertThat(instruction.getValue())
+                .startsWith("Create a new single-page project with a title and a button.")
+                .contains("Write your closing summary for them in Korean, even though this instruction may be in another language.")
+                .endsWith("so write those in Korean too.");
+    }
+
+    @Test
+    void theFilesBeforeTheChangeAreKeptBeforeTheAgentTouchesThem() {
+        // 변경 전후를 비교한 사람이 "되돌리기" 를 고를 수 있게, 에이전트가 고치기 전에 떠 둔다
+        UserLimitExceededException stop = new UserLimitExceededException(
+                ErrorCode.CODING_AGENT_CAPACITY_EXCEEDED, "멈춤");
+        when(codingAgentWorkspaceBridge.run(eq(CONTAINER_ID), eq(USER_ID), eq(AiProvider.CLAUDE_CODE), anyString(), any(), any()))
+                .thenThrow(stop);
+        AgentStep step = new AgentStep(AgentType.CODE, Map.of("instruction", "저장 버튼을 크게"));
+
+        assertThatThrownBy(() -> service.execute(step, AiProvider.CLAUDE_CODE, USER_ID, null, TASK_ID)).isSameAs(stop);
+
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(previewSnapshotService, codingAgentWorkspaceBridge);
+        order.verify(previewSnapshotService).take(TASK_ID, CONTAINER_ID);
+        order.verify(codingAgentWorkspaceBridge).run(eq(CONTAINER_ID), eq(USER_ID), eq(AiProvider.CLAUDE_CODE), anyString(), any(), any());
+    }
+
+    @Test
+    void aProjectWithoutARepositoryAdoptsItsLivePreviewBeforeTheContainerIsAcquired() {
+        // 저장소가 없으면 앞 작업이 만든 앱은 프리뷰 컨테이너 안에만 있다. 새 빈 컨테이너가 아니라 그것을 이어 받는다
+        Long projectId = 11L;
+        com.example.dvely.project.domain.model.Project project = org.mockito.Mockito.mock(
+                com.example.dvely.project.domain.model.Project.class);
+        when(project.getSourceRepository()).thenReturn(null);
+        when(projectRepository.findByIdAndOwnerUserId(projectId, USER_ID)).thenReturn(java.util.Optional.of(project));
+        UserLimitExceededException stop = new UserLimitExceededException(
+                ErrorCode.CODING_AGENT_CAPACITY_EXCEEDED, "멈춤");
+        when(codingAgentWorkspaceBridge.run(eq(CONTAINER_ID), eq(USER_ID), eq(AiProvider.CLAUDE_CODE), anyString(), any(), any()))
+                .thenThrow(stop);
+
+        assertThatThrownBy(() -> service.execute(new AgentStep(AgentType.CODE, Map.of("instruction", "저장 버튼을 크게")),
+                AiProvider.CLAUDE_CODE, USER_ID, projectId, TASK_ID)).isSameAs(stop);
+
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(previewSessionService);
+        order.verify(previewSessionService).adoptProjectPreview(TASK_ID);
+        order.verify(previewSessionService).acquire(TASK_ID);
+    }
+
+    @Test
+    void aProjectWithARepositoryDoesNotAdoptAndKeepsCloningFromIt() {
+        Long projectId = 11L;
+        com.example.dvely.project.domain.model.Project project = org.mockito.Mockito.mock(
+                com.example.dvely.project.domain.model.Project.class);
+        when(project.getSourceRepository()).thenReturn("owner/repo");
+        when(projectRepository.findByIdAndOwnerUserId(projectId, USER_ID)).thenReturn(java.util.Optional.of(project));
+
+        try {
+            service.execute(new AgentStep(AgentType.CODE, Map.of("instruction", "x")),
+                    AiProvider.CLAUDE_CODE, USER_ID, projectId, TASK_ID);
+        } catch (RuntimeException ignored) {
+            // 저장소 받기는 이 테스트의 목들로는 끝까지 가지 않는다. 이어 받지 않았는지만 본다
+        }
+
+        verify(previewSessionService, never()).adoptProjectPreview(anyString());
     }
 
     // ── write_file 결과가 모델에게 그대로 간다(#617) ─────────────────────────────

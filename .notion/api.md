@@ -7,7 +7,7 @@
 - 기준일: 2026-10-20
 - 기준 커밋: `02a2240` (PR #475 플래너 instruction 언어 반영, develop). 직전 기준은 `113abf0`(2026-08-15, PR #104 프리뷰 게이트웨이 인가 반영)
 - 기준 코드: `src/main/java/com/example/dvely/**/presentation/*Controller.java`
-- 현재 공개 엔드포인트: 124개(2026-11-12 — DeviceShare +3 `POST·GET /device-shares`·`DELETE /device-shares/{shareId}` #652, §20. WebSocket 두 개(기기 터널·뷰어 소켓)는 컨트롤러 매핑이 아니라 세지 않는다). 그 전 121개(2026-11-09 재집계 — User +2 `GET /users/me/withdrawal`·`DELETE /users/me` #613, Approval +1 `GET /approvals/{approvalId}/result-scope` #532는 추가 때 이 줄에 반영되지 않았던 것). 그 전 118개는 2026-10-23 CloudConnection +1(`PUT /cloud-connections/{id}/credentials` #491). 그 전 117개는 직전 기준(`113abf0` 시점) 94개에서 +23 — Agent +2(`GET /agent/ai-providers` §9.6, `GET /agent/conversations/{conversationId}/active-task` §9), AiCredential +3(§16), ApiToken +3(§18), Template +2(§17), CloudConnection +1(`GET /cloud-connections/requirements`), DomainBinding +1(`GET /domains/hosting-targets`), DomainTls +1(`GET /tls/allow`), PreviewGateway +1(SSE 프록시), PreviewRuntimeConfig +2(`GET/PUT /projects/{projectId}/preview/runtime`), Provisioning +7(§19). 2026-09-28 이후로는 수가 바뀌지 않았다
+- 현재 공개 엔드포인트: 136개(2026-11-30 재집계 — AgentSkill +2 `GET·PUT /agent/skills` #725, §9.7. 나머지 +10 은 11-12 이후 추가됐는데 이 줄에 반영되지 않았던 것이고, 아래 모듈별 수는 11-12 기준이다. 클래스 레벨 `@RequestMapping` 은 AgentSkill 이 더해져 8개). 그 전 124개(2026-11-12 — DeviceShare +3 `POST·GET /device-shares`·`DELETE /device-shares/{shareId}` #652, §20. WebSocket 두 개(기기 터널·뷰어 소켓)는 컨트롤러 매핑이 아니라 세지 않는다). 그 전 121개(2026-11-09 재집계 — User +2 `GET /users/me/withdrawal`·`DELETE /users/me` #613, Approval +1 `GET /approvals/{approvalId}/result-scope` #532는 추가 때 이 줄에 반영되지 않았던 것). 그 전 118개는 2026-10-23 CloudConnection +1(`PUT /cloud-connections/{id}/credentials` #491). 그 전 117개는 직전 기준(`113abf0` 시점) 94개에서 +23 — Agent +2(`GET /agent/ai-providers` §9.6, `GET /agent/conversations/{conversationId}/active-task` §9), AiCredential +3(§16), ApiToken +3(§18), Template +2(§17), CloudConnection +1(`GET /cloud-connections/requirements`), DomainBinding +1(`GET /domains/hosting-targets`), DomainTls +1(`GET /tls/allow`), PreviewGateway +1(SSE 프록시), PreviewRuntimeConfig +2(`GET/PUT /projects/{projectId}/preview/runtime`), Provisioning +7(§19). 2026-09-28 이후로는 수가 바뀌지 않았다
   - 모듈별: Agent 10 · AiCredential 3 · ApiToken 3 · Approval 5 · AuditLog 1 · Auth 7 · Change 3 · Chat 9 · CloudConnection 9 · Deployment 10 · DomainBinding 8 · DomainTls 1 · Environment 5 · PreviewGateway 2 · PreviewRuntimeConfig 2 · PreviewSession 4 · ProjectPreview 2 · Project 24 · Provisioning(DB) 3 · Provisioning(Server) 4 · Template 2 · User 3(`UserController` 1 + `UserWithdrawalController` 2) · Webhook 1
   - 재집계 명령: `grep -rE "@GetMapping|@PostMapping|@PutMapping|@PatchMapping|@DeleteMapping|@RequestMapping\(" src/main/java --include="*Controller.java"` 후 클래스 레벨 `@RequestMapping` 7개(Agent/Auth/PreviewSession/Project/User/UserWithdrawal/Webhook) 제외
 - 이 문서는 현재 코드에 존재하는 API와 PRD 달성을 위해 앞으로 필요한 API를 구분한다.
@@ -688,6 +688,19 @@ Base path: `/api/v1/projects/{projectId}/environment-variables`
 - `MessageResponse.kind`(nullable, V58): 어시스턴트 줄의 종류. 화면이 본문 문자열로 의미를 추론하지 않도록 서버가 붙인다. `AGENT_RESULT` · `TASK_PROGRESS` · `APPROVAL_REQUESTED` · `INPUT_REQUIRED` · `CLARIFICATION_ANSWER` · `TASK_FAILED` · `TASK_CANCELLED` · `TASK_CLOSED`(#461: 작업은 `DONE`인데 시스템이 마무리함. 예: 저장소 연결을 묻는 동안 프리뷰가 정리돼 연결하지 못하고 끝남. 취소처럼 그리지 말 것). 사용자 메시지와 도입 이전 줄은 `null`이다. **모르는 값이 오면 평범한 어시스턴트 줄로 그린다** — 종류는 늘어난다.
 - `GET messages`는 생성순(오래된 것부터)이고 `limit` 기본 500·최대 1000이다. 더 남아 있으면 응답 헤더 `X-Qeploy-Next-Cursor`가 붙으며, 그 값을 `after`로 넘기면 그 메시지보다 뒤의 것을 받는다. 헤더가 없으면 마지막 페이지다. 숫자가 아닌 커서는 `400`.
 - V66(#405): #391 이전 승인 메시지에 박혀 있던 죽은 `- preview: https://…` 줄을 이력에서 지웠다(그 줄만 지우고 주변 줄은 유지).
+- **프리뷰에서 짚은 곳(#575, V78)**: 요청에 `pins`(선택, 5개까지 — 순서대로 ①~⑤)를 넣을 수 있다. 하나는 `{result, scope?}` 이고 `result` 는 프리뷰 문서의 짚기 브리지가 낸 결과 그대로다(설계 `docs/device-preview-share-design.md` §16.4).
+  - 서버가 기기 공유 짚기와 같은 검사(`PinResultSanitizer`)로 다시 만든다. 형식이 틀린 것이 하나라도 있거나 6개 이상이면 **400** 이고, 메시지도 태스크도 남지 않는다. 브리지가 내지 않는 `sourceHints`·컴포넌트 `file`·`line` 은 버린다.
+  - `scope` 는 사람이 고른 범위 사다리 칸이다. 사다리 밖이면 결과의 기본 칸(`defaultScope`)이다. `peers: true` 는 고른 칸에 같은 것(`peers`)이 있을 때만 "같은 것 모두" 로 저장된다(#694 PR-6).
+  - 응답과 `GET messages` 의 `pins: [{position, label}]` 가 말풍선 칩이다(짚은 곳이 없으면 `[]`). 짚기 기술 본문은 싣지 않는다.
+  - 계획(Decision)에는 지금 요청에만 "## 프리뷰에서 짚은 곳" 블록 전체가, 지난 요청에는 "(프리뷰에서 N곳 짚음)" 한 줄이 붙는다. CODE 단계에는 계획이 쓴 지시 뒤에 같은 블록이 붙는다. 화면에서 읽은 글은 그 블록의 펜스 안에만 있다.
+
+```json
+{
+  "content": "이 버튼을 더 크게",
+  "aiProvider": "CLAUDE_CODE",
+  "pins": [{ "result": { "probeId": "p1", "ok": true, "point": {"x": 0.317, "y": 0.234}, "element": {"type": "button", "text": "저장", "selector": "#profile > button.save", "bounds": {"x": 0.28, "y": 0.2, "w": 0.07, "h": 0.06}}, "scopes": ["…"], "defaultScope": 0 }, "scope": 1 }]
+}
+```
 
 휴지통/삭제 정책 (코드 실측, `ChatTrashPolicy`/`ChatTrashCleanupScheduler`):
 
@@ -712,6 +725,8 @@ Base path: `/api/v1/agent`
 |---|---|---|
 | POST | `/decision` | 자연어를 분류하고 비동기 Agent task 시작 |
 | GET | `/ai-providers` | 지정 가능한 AI 제공자·모델 목록(§9.6) |
+| GET | `/skills` | 코딩 에이전트 기본 스킬 설정 조회(§9.7) |
+| PUT | `/skills` | 코딩 에이전트 기본 스킬 켜기/끄기 `{"enabled": false}`(§9.7) |
 | GET | `/tasks/{taskId}` | task 상태 폴링 |
 | GET | `/conversations/{conversationId}/active-task` | 대화의 진행/대기 중(비-terminal) 태스크 `{taskId, status}`. 없으면 `204`. 새로고침 후 되묻기 폼·진행 상태 복구용 |
 | POST | `/tasks/{taskId}/input` | `WAITING_INPUT` task에 값 제출. `204`, 대기 상태가 아니면 `409`, 없거나 대기 만료면 `404` |
@@ -780,7 +795,7 @@ Base path: `/api/v1/agent`
 
 | Method | Path | 기능 |
 |---|---|---|
-| GET | `/api/v1/agent/tasks/{taskId}/events?afterEventId={id}` | event ID 기반 polling(`afterEventId` 기본 0, 시간순). `type`은 생명주기(CREATED/QUEUED/STARTED/COMPLETED/FAILED/CANCELLED/WAITING_APPROVAL/WAITING_INPUT/WAITING_RESULT_APPROVAL/REPLANNED/INPUT_RECEIVED/RETRY_QUEUED)와 스텝(STEP_STARTED/STEP_COMPLETED). 스텝 이벤트만 `stepIndex`·`stepTotal`·`agentType`을 싣는다. 모르는 type은 무시 |
+| GET | `/api/v1/agent/tasks/{taskId}/events?afterEventId={id}` | event ID 기반 polling(`afterEventId` 기본 0, 시간순). `type`은 생명주기(CREATED/QUEUED/STARTED/COMPLETED/FAILED/CANCELLED/WAITING_APPROVAL/WAITING_INPUT/WAITING_RESULT_APPROVAL/REPLANNED/INPUT_RECEIVED/RETRY_QUEUED)와 스텝(STEP_STARTED/STEP_COMPLETED), 코딩 에이전트(Claude Code·Codex)가 도는 동안 한 일(CODING_READ/CODING_EDIT/CODING_DELETE/CODING_COMMAND/CODING_SEARCH/CODING_MESSAGE, 실행당 60줄을 넘으면 CODING_MORE 한 번, 끝난 뒤 PREVIEW_STARTING — #600). 스텝 이벤트와 한 일 이벤트만 `stepIndex`·`stepTotal`·`agentType`을 싣는다(한 일은 지금 단계 값). 한 일의 `message` 는 "파일 고치기 · styles.css" 처럼 화면에 그대로 쓰는 한 줄 — 파일 내용·명령 출력은 싣지 않는다. 모르는 type은 무시 |
 | GET | `/api/v1/agent/tasks/{taskId}/events/stream` | 영속 이벤트 SSE. 여는 즉시 주석 프레임 `:hb` 를 쓰고 유휴 시 15초마다 반복한다(#370 — 이것이 없으면 보낼 이벤트가 없는 재연결이 응답 헤더를 못 내보내 프록시에 끊긴다). `data:` 가 없으므로 이벤트가 아니다 |
 | POST | `/api/v1/agent/tasks/{taskId}/retry` | 실패 task 수동 재시도. 성공 `202`. FAILED가 아니거나, attempt가 소진됐거나, PENDING 승인이 남았거나(`pendingApprovalId` non-null — 먼저 그 승인을 처리해야 함), 없는·남의 task면 모두 `409`(404가 아니다). 재시도할 수 있는데 동시 런 상한이면 `429 ACTIVE_RUN_LIMIT_EXCEEDED`(§2.6). `retryable:true`일 때만 호출할 것 |
 
@@ -881,6 +896,27 @@ main에 merge되어도 라이브 사이트는 자동으로 바뀌지 않는다 �
 - 벤더 키 하나를 등록하면 그 벤더와 **대응 코딩 에이전트가 함께** 나온다(`ANTHROPIC`→`CLAUDE_CODE`, `OPENAI`→`CODEX`). 키는 벤더 단위로 한 번만 등록하면 되기 때문이다. `GLM`은 코딩 에이전트 모드가 없어 벤더만 나온다.
 - 코딩 에이전트는 `models: []`·`defaultModel: null`이다 — 코드 생성 단계의 모델을 벤더 CLI가 정하므로 고를 것이 없다. 빈 목록이 정직한 답이고, 플레이스홀더를 넣으면 아무것도 바꾸지 않는 선택지를 그리게 된다.
 - **API 키는 어떤 필드로도 나가지 않는다.** 모델 카탈로그는 배포 설정(`qeploy.ai.*`)에서 오고 비밀이 아니다.
+
+### 9.7 코딩 에이전트 기본 스킬 (Issue #725)
+
+`GET /api/v1/agent/skills` · `PUT /api/v1/agent/skills` — 사용자 키로 도는 코딩 에이전트(`CLAUDE_CODE`·`CODEX`)에 기본으로 붙이는 스킬과 그 스위치. 응답은 다른 API 와 같이 **공통 envelope** 의 `data` 에 담긴다(`GET /agent/ai-providers` 와 같은 방식).
+
+```json
+{"status": 200, "code": "SUCCESS", "message": "...",
+ "data": {
+  "enabled": true,
+  "appliesTo": ["CLAUDE_CODE", "CODEX"],
+  "skills": [
+   {"name": "frontend-design", "summary": "주제에 맞는 색·글꼴·배치를 먼저 정하고, 흔한 AI 티 나는 디자인을 피하게 합니다", "source": "anthropics/skills", "sourceUrl": "https://github.com/anthropics/skills/tree/41bbe19d1a1a7eaab5e7bb9050a417e5c6cffc8f/skills/frontend-design", "license": "Apache-2.0"},
+   {"name": "qeploy-web-quality", "summary": "한국어 줄바꿈, 카드 단추 줄맞춤, 360~1440px 화면, 실제로 동작하는 단추를 끝내기 전에 점검하게 합니다", "source": "Qeploy", "sourceUrl": null, "license": "Qeploy"}
+  ]}}
+```
+
+- **기본은 켜짐이다.** 한 번도 바꾸지 않은 사용자는 행이 없고 `enabled: true` 다(`coding_agent_preferences`, V79). `GET` 은 행을 만들지 않는다.
+- `PUT` 본문은 `{"enabled": false}` 한 칸이다. `enabled` 가 없거나 `null`·불리언이 아니거나 본문이 없으면 `400` 이고 아무것도 바뀌지 않는다. 응답은 `GET` 과 같은 모양(`data` 에 바꾼 값)이다. 미인증은 `401`. PAT 로는 `GET` 만 된다 — `PUT` 은 PAT 쓰기 허용 목록(§18.3)에 없어 `403` 이다.
+- `skills` 는 끈 상태에서도 같은 목록을 준다(켜면 무엇이 붙는지 보여 주려고). 스킬 본문은 싣지 않는다. `sourceUrl` 은 Qeploy 가 쓴 스킬이면 `null` 이다(키는 있다).
+- 적용 범위: 다음 코딩 에이전트 실행부터. 이미 도는 작업에는 영향이 없다. API 루프(`ANTHROPIC`·`OPENAI`·`GLM`)에는 붙지 않는다(`appliesTo`).
+- 켜져 있으면 실행 컨테이너에 스킬 파일이 들어가고 프롬프트에 "읽고 따르라" 는 안내가 붙는다(Claude Code 는 파일 경로와 Read 허용까지, Codex 는 스킬 이름만). 끄면 파일·Read 허용·안내가 모두 없다. 어떻게 붙는지는 `docs/byok-coding-agent-design.md` "기본 스킬" 절.
 
 ---
 
@@ -1146,7 +1182,7 @@ POST /conversations/{conversationId}/messages
 GET  /conversations/{conversationId}/messages
 ```
 
-메시지 `POST`는 PENDING task의 `taskId`를 즉시 돌려주고, 계획 수립은 백그라운드에서 사용자 발화만으로 진행된다. FE는 그 `taskId`로 SSE(`GET /agent/tasks/{taskId}/events/stream`)를 열어 진행을 받는다. 필요한 승인을 거쳐 Agent가 실행되며, 승인 대기/질문/결과/오류는 `kind`가 붙은 ASSISTANT 메시지로 저장된다(§8, §9 참고).
+메시지 `POST`는 PENDING task의 `taskId`를 즉시 돌려주고, 계획 수립은 백그라운드에서 사용자 발화만으로 진행된다. 프리뷰에서 짚은 곳(`pins`, #575)이 있으면 계획·CODE 에 데이터로 붙는다(§8). FE는 그 `taskId`로 SSE(`GET /agent/tasks/{taskId}/events/stream`)를 열어 진행을 받는다. 필요한 승인을 거쳐 Agent가 실행되며, 승인 대기/질문/결과/오류는 `kind`가 붙은 ASSISTANT 메시지로 저장된다(§8, §9 참고).
 
 ### 13.3 Agent 직접 호출
 
@@ -1170,6 +1206,8 @@ GET  /preview-sessions/{sessionId}/status
 GET  /preview-sessions/{sessionId}/logs
 DELETE /preview-sessions/{sessionId}            # 204 / 404 없음·타유저·이미 닫힘 / 409 PREVIEW_IN_USE
 ```
+
+**짚기 브리지(#575).** 게이트웨이는 프리뷰 HTML 문서 head 에 경로 shim 다음으로 짚기 브리지(`src/main/resources/preview/pin-bridge.js`)를 넣는다. 부모 창이 `postMessage({qeploy:'pin', v:1, type:'hello'|'hover'|'probe'|'scroll', …}, '*')` 로 물으면 `ready`·`hit`·`result` 로 답한다(설계 §16.4). 부모가 아닌 창의 물음에는 답하지 않고, DOM 은 읽기만 한다. 끄려면 `qeploy.preview.pin-bridge-enabled=false`. 8MiB 가 넘는 문서는 재작성을 건너뛰므로 브리지도 없다.
 
 **내 프리뷰 목록(#651).** `GET /preview-sessions` 는 내 ACTIVE·PROVISIONING 세션을 `lastAccessedAt` 오름차순(상한 회수가 고르는 순서)으로 준다. 브라우저·PAT(READ) 모두 된다.
 
@@ -1381,7 +1419,7 @@ DELETE /projects/{id}?deleteMode=…  → 204
 - `GET /api/v1/projects/{projectId}/preview-session` — 프로젝트의 현재 프리뷰(작업 프리뷰/현재 상태 프리뷰 중 최근 것). ACTIVE 세션은 컨테이너 생존을 확인한 뒤에만 반환한다
 - `POST /api/v1/projects/{projectId}/preview-session` — 작업 지시 없이 `preview` 브랜치 현재 상태로 프리뷰 생성. `?force=true`면 붙지 않고 항상 새로 빌드(202). 그 프로젝트에 작업이 쓰는 프리뷰가 있으면 `409 PREVIEW_IN_USE`
 - `POST /api/v1/preview-sessions/{previewSessionId}/access` — 열람 권한 발급(소유권 쿠키 + accessToken 회전, Issue #77). iframe 표시 직전 필수
-- `GET /api/v1/projects/{projectId}/preview/runtime` — 프리뷰 런타임 설정 조회. 저장값이 없으면 `source=DEFAULT`(`STATIC`). 실제 기동 시에는 저장값이 없으면 클론 내용으로 자동 감지한다(`DETECTED`)
+- `GET /api/v1/projects/{projectId}/preview/runtime` — 프리뷰 런타임 설정 조회. 저장값이 없으면 `source=DEFAULT`(`STATIC`). 실제 기동 시에는 저장값이 없으면 클론 내용으로 자동 감지한다(`DETECTED` — build.gradle·pom.xml 이면 `JAVA_FULLSTACK`, package.json 에 `start` 가 있고 알려진 프레임워크·DB 드라이버·`node <파일>` 실행 중 하나면 `NODE_SERVER`, 그 외 `STATIC`. 규칙은 `state.md` §4.90, #733)
 - `PUT /api/v1/projects/{projectId}/preview/runtime` — **전체 교체**. 본문 `{runtimeType(STATIC|NODE_SERVER|JAVA_FULLSTACK, 필수), startCommand, apiPathPrefix, healthPath, dbEngine(MYSQL|POSTGRESQL)}`. 비운 `apiPathPrefix`는 `/api`, `dbEngine`은 `MYSQL`, `healthPath`는 null로 리셋된다. 일부만 바꾸려면 GET 값을 그대로 실어 보낸다(채팅 `RUNTIME_SETUP`은 부분 갱신). 응답 `source`: `STORED`|`DEFAULT`|`DETECTED`. 남의·없는 프로젝트는 `404`
 
 Preview URL은 `/api/v1/previews/{previewSessionId}/{accessToken}/...` gateway 형식으로 발급되며, 오리진은 서버 설정(`qeploy.preview.gateway-base-url`)에서 온다. 게이트웨이는 위 access 발급으로 받은 소유권 쿠키가 없으면 문서 탐색에 **401**을 반환한다(서브리소스는 accessToken URL만으로 통과, §13.4 참고).
@@ -1886,7 +1924,7 @@ POST /api/v1/device-shares
 - `config` 에 `format`(`jpeg`·`h264`), `codec`(h264 일 때 `avc1.PPCCLL`), `kind`(`WEB`·`ANDROID`)가 있다. h264 는 장마다 앞 장에 기대므로 서버가 마지막 키 프레임부터(최대 2MiB) 두었다가 늦게 들어온 사람에게 순서대로 다시 보내고, 보는 사람마다 순서 큐(3MiB)로 보낸다(§12.3). 뷰어는 WebCodecs 로 푼다.
 - 조작권은 한 사람. 내 제어 링크로 들어오면 바로, 보기 링크는 요청 → 기기(CLI) 승인(기본 10분). 입력은 초당 120개 상한.
 - 짚기(#681): 터널 `0x66` PIN_PROBE(서버 → 기기) · `0x67` PIN_RESULT(기기 → 서버) · `0x68` FEEDBACK_NOTICE(서버 → 기기) · `0x69` FEEDBACK_DECISION(기기 → 서버), HELLO 의 `features: ["pin"]`. 뷰어 `pin-probe` · `pin-submit` · `feedback-watch` · `feedback-confirm` · `feedback-reopen` / `pin` · `feedback`, `config.pin`. 모양은 설계 §14.4 가 정본이다.
-- 짚기 범위(#694 PR-2, 설계 §15.9): 기기 HELLO `features` 의 `pin-scope`(결과에 범위 사다리)·`pin-screen`(화면 전체 짚기)를 서버가 `config.pinCaps`(`["pin", "pin-scope", "pin-screen"]` 처럼 기기가 알린 것만)로 뷰어에 알린다. WELCOME 에 `pinResultMax`(49152, 결과 JSON 상한 48KiB). 뷰어 `pin-probe` 는 점(`x`·`y`) 또는 `screen: true`. 기기가 알리지 않은 모양(`screen` 인데 `pin-screen` 없음, `rect`)은 기기로 보내지 않고 `pin` `failed` `unsupported`. `pin` `resolved` 에 `scopes: [{kind, label, bounds}]`·`defaultScope` 를 더한다(`label` 은 서버가 만들고, 손님에게는 바깥 칸의 컴포넌트 이름을 넣지 않는다). `bounds`·`label`·`component` 는 지금처럼 요소 값이다. `pin-submit` 에 고른 칸 번호 `scope`(없으면 `defaultScope`). Android·iOS 도 `pin-scope` 를 알린다(#694 PR-3). **끌기(#694 PR-4)**: 기기가 `pin-region` 을 알리면 뷰어 `pin-probe` 에 `rect: {x, y, w, h}`(화면 비율, 화면 안, 변 0.005 이상 — 아니면 `error`)를 보내고 서버는 PIN_PROBE `{probeId, rect}` 로 넘긴다. 결과의 `scopes[0]` 은 `{kind: "region", members: N}`(칸 이름 `영역 · 요소 N개`, 비었으면 `빈 자리`), 결과에 `members`(영역 안 요소 12개까지)·`empty`·`near`(빈 자리면 네 방향 둘레 4개까지, 빈 곳을 탭한 `NO_ELEMENT` 에도). 뷰어 `pin` 에는 `members`(수)·`empty`·`near: [{dir, label}]`(둘레 이름, 손님에게도) 만 가고 글자 목록은 가지 않는다. 소스 후보 `sourceHints[]` 에 `scope`(1~5, 넓은 칸의 id 로 찾은 것)가 붙을 수 있고, 프롬프트는 고른 칸의 후보를 맨 앞에 "(고른 범위)" 로 둔다. **여러 곳(#694 PR-5)**: 뷰어 `pin-probe` 에 `ref`(영숫자 8자 이하, 짚은 곳마다)를 붙이면 서버가 그 짚기의 `pin` 답(`pending`·`failed`·`resolved`) 모두에 그대로 돌려준다. `resolved` 에 `view: {screen, dhash}`(서버가 화면 JPEG 로 만든 화면 지문 — `screen` 은 화면 종류 해시 12자, `dhash` 는 64비트 16진수, 화면을 못 읽으면 없음). 뷰어 `{"type":"pin-keep"}` 는 그 사람의 결과 시간을 늘린다(답 없음). `pin-submit` 은 `{marks: [{probeId, scope?}] (1~5), comment}` 이고, 옛 `{probeId, scope?, comment}` 도 받는다. `marks` 중 하나라도 없거나 시간이 지났으면 아무것도 저장하지 않고 `{"type":"pin-missing","probeIds":[…]}`. 결과는 보는 사람마다 5개·공유 20개, 5분(다시 짚거나 `pin-keep` 이면 받은 때부터 15분까지).
+- 짚기 범위(#694 PR-2, 설계 §15.9): 기기 HELLO `features` 의 `pin-scope`(결과에 범위 사다리)·`pin-screen`(화면 전체 짚기)를 서버가 `config.pinCaps`(`["pin", "pin-scope", "pin-screen"]` 처럼 기기가 알린 것만)로 뷰어에 알린다. WELCOME 에 `pinResultMax`(49152, 결과 JSON 상한 48KiB). 뷰어 `pin-probe` 는 점(`x`·`y`) 또는 `screen: true`. 기기가 알리지 않은 모양(`screen` 인데 `pin-screen` 없음, `rect`)은 기기로 보내지 않고 `pin` `failed` `unsupported`. `pin` `resolved` 에 `scopes: [{kind, label, bounds}]`·`defaultScope` 를 더한다(`label` 은 서버가 만들고, 손님에게는 바깥 칸의 컴포넌트 이름을 넣지 않는다). `bounds`·`label`·`component` 는 지금처럼 요소 값이다. `pin-submit` 에 고른 칸 번호 `scope`(없으면 `defaultScope`). Android·iOS 도 `pin-scope` 를 알린다(#694 PR-3). **끌기(#694 PR-4)**: 기기가 `pin-region` 을 알리면 뷰어 `pin-probe` 에 `rect: {x, y, w, h}`(화면 비율, 화면 안, 변 0.005 이상 — 아니면 `error`)를 보내고 서버는 PIN_PROBE `{probeId, rect}` 로 넘긴다. 결과의 `scopes[0]` 은 `{kind: "region", members: N}`(칸 이름 `영역 · 요소 N개`, 비었으면 `빈 자리`), 결과에 `members`(영역 안 요소 12개까지)·`empty`·`near`(빈 자리면 네 방향 둘레 4개까지, 빈 곳을 탭한 `NO_ELEMENT` 에도). 뷰어 `pin` 에는 `members`(수)·`empty`·`near: [{dir, label}]`(둘레 이름, 손님에게도) 만 가고 글자 목록은 가지 않는다. 소스 후보 `sourceHints[]` 에 `scope`(1~5, 넓은 칸의 id 로 찾은 것)가 붙을 수 있고, 프롬프트는 고른 칸의 후보를 맨 앞에 "(고른 범위)" 로 둔다. **여러 곳(#694 PR-5)**: 뷰어 `pin-probe` 에 `ref`(영숫자 8자 이하, 짚은 곳마다)를 붙이면 서버가 그 짚기의 `pin` 답(`pending`·`failed`·`resolved`) 모두에 그대로 돌려준다. `resolved` 에 `view: {screen, dhash}`(서버가 화면 JPEG 로 만든 화면 지문 — `screen` 은 화면 종류 해시 12자, `dhash` 는 64비트 16진수, 화면을 못 읽으면 없음). 뷰어 `{"type":"pin-keep"}` 는 그 사람의 결과 시간을 늘린다(답 없음). `pin-submit` 은 `{marks: [{probeId, scope?}] (1~5), comment}` 이고, 옛 `{probeId, scope?, comment}` 도 받는다. `marks` 중 하나라도 없거나 시간이 지났으면 아무것도 저장하지 않고 `{"type":"pin-missing","probeIds":[…]}`. 결과는 보는 사람마다 5개·공유 20개, 5분(다시 짚거나 `pin-keep` 이면 받은 때부터 15분까지). **같은 것 모두·고칠 글(#694 PR-6)**: `pin` `resolved` 의 `scopes[]` 에 `peers: {count, bounds[≤20]}`(같은 모양 형제, 둘 이상일 때만 — 요소·덩어리·컴포넌트 칸)가 붙을 수 있다. 웹은 짚은 점이 글자 위면 요소 칸 앞에 `{kind: "text"}` 칸(문장, 칸 이름 `글자 "…"`)을 두고 `defaultScope` 는 요소 칸(1)이다. `pin-submit` 의 `marks[].peers`(또는 옛 모양의 `peers`)가 `true` 이고 고른 칸에 `peers` 가 있으면 저장(`peers: true`)되고, 알림·목록 이름이 `같은 것 N개 모두 · …`, 프롬프트가 `같은 것 N개 모두(…) — 한 곳이 아니라 이 모양 전부를 고치라는 뜻이다` 가 된다. 문장 칸을 고르면 프롬프트는 `고칠 글` 과 그 글이 든 요소, 문장은 "화면에서 읽은 글" 의 `고칠 글:` 로.
 
 ### 20.6 짚기 피드백 (#681)
 

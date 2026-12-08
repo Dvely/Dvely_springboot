@@ -317,7 +317,7 @@ GET /api/v1/agent/tasks/{taskId}
 ```
 GET /api/v1/agent/tasks/{taskId}/events?afterEventId={마지막으로 받은 ID}
 ```
-`type`은 `CREATED | WAITING_APPROVAL | QUEUED | STARTED | RETRY_QUEUED | LEASE_RECOVERED | RECOVERY_EXHAUSTED | WAITING_RESULT_APPROVAL | RESULT_APPROVED | RESULT_DECLINED | WAITING_INPUT | INPUT_RECEIVED | COMPLETED | FAILED | CANCELLED` 중 하나입니다. 매번 전체를 다시 받지 않고 `eventId`만 이어서 조회할 수 있습니다. `WAITING_RESULT_APPROVAL`은 결과/저장소 연결 승인 대기 진입, `RESULT_APPROVED`는 그 승인 완료 후 재개 이벤트입니다. `RESULT_DECLINED`는 **결정이 거절/불가였지만 task는 계속 진행되는** 경우입니다. 세 자리에서 나옵니다 — ⑴ 저장소 연결 승인 거절(§3.5③), ⑵ 저장소 연결 승인을 승인했지만 프리뷰가 이미 만료된 경우, ⑶ **저장소 연결 승인이 결정되지 않은 채 프리뷰가 회수되거나 오래 방치돼 서버가 정리한 경우**(#401). 세 경우 모두 승인 카드는 닫히고 **task는 취소되지 않습니다** — CODE 작업은 이미 성공했고 저장소에 남길지만 묻던 것이기 때문입니다. RESULT 승인 거절(§3.5②)은 task가 취소되므로 별도 타입 없이 기존 `CANCELLED`로 기록됩니다(계획 승인 거절과 동일 시맨틱).
+`type`은 `CREATED | WAITING_APPROVAL | QUEUED | STARTED | RETRY_QUEUED | LEASE_RECOVERED | RECOVERY_EXHAUSTED | WAITING_RESULT_APPROVAL | RESULT_APPROVED | RESULT_DECLINED | WAITING_INPUT | INPUT_RECEIVED | COMPLETED | FAILED | CANCELLED` 중 하나입니다. 여기에 스텝 진행(`STEP_STARTED | STEP_COMPLETED`)과, **코딩 에이전트(Claude Code·Codex)가 도는 동안 한 일**(#600)이 더해집니다 — `CODING_READ | CODING_EDIT | CODING_DELETE | CODING_COMMAND | CODING_SEARCH | CODING_MESSAGE`(실행당 60줄, 넘으면 `CODING_MORE` 한 번), 끝난 뒤 프리뷰를 다시 띄우는 동안 `PREVIEW_STARTING`. 한 일 이벤트는 `status: RUNNING` 이고 지금 단계의 `stepIndex`·`stepTotal`·`agentType`(`CODE`)을 그대로 달며, `message` 는 `"파일 고치기 · styles.css"`·`"명령 실행 · npm run build"`·`"에이전트: 버튼 규칙을 찾아 보겠습니다."`·`"파일 지우기 · src/old.css"`(Codex 만 따로 알린다) 처럼 화면에 그대로 쓰는 한 줄입니다(대상 160자 이내, 비밀 가림). 지금 타임라인은 글이 있는 이벤트를 모두 그리므로 따로 고치지 않아도 보입니다. 모르는 type 은 무시하세요. 매번 전체를 다시 받지 않고 `eventId`만 이어서 조회할 수 있습니다. `WAITING_RESULT_APPROVAL`은 결과/저장소 연결 승인 대기 진입, `RESULT_APPROVED`는 그 승인 완료 후 재개 이벤트입니다. `RESULT_DECLINED`는 **결정이 거절/불가였지만 task는 계속 진행되는** 경우입니다. 세 자리에서 나옵니다 — ⑴ 저장소 연결 승인 거절(§3.5③), ⑵ 저장소 연결 승인을 승인했지만 프리뷰가 이미 만료된 경우, ⑶ **저장소 연결 승인이 결정되지 않은 채 프리뷰가 회수되거나 오래 방치돼 서버가 정리한 경우**(#401). 세 경우 모두 승인 카드는 닫히고 **task는 취소되지 않습니다** — CODE 작업은 이미 성공했고 저장소에 남길지만 묻던 것이기 때문입니다. RESULT 승인 거절(§3.5②)은 task가 취소되므로 별도 타입 없이 기존 `CANCELLED`로 기록됩니다(계획 승인 거절과 동일 시맨틱).
 
 **SSE(실시간)**
 ```
@@ -432,7 +432,7 @@ Accept: text/event-stream
 | POST | `/api/v1/trash/conversations/{id}/restore` | 휴지통 대화 복구(7일 경과 시 불가) | - | `ConversationResponse` | 404, 409(7일 경과) |
 | DELETE | `/api/v1/trash/conversations/{id}` | 휴지통 대화 영구 삭제 | - | 204 | 404 |
 | GET | `/api/v1/conversations/{id}/messages` | 대화 메시지 목록(생성순) | - | `[MessageResponse]` | 404 |
-| POST | `/api/v1/conversations/{id}/messages` | 메시지 저장 + Decision Agent 동기 판단(승인 정책에 따라 Agent task 큐잉) | `{ content, aiProvider }` — **`aiProvider` 필수**(#364) | 201 `{ messageId, conversationId, role, content, tokenCount, createdAt, taskId }`(`taskId`는 판단 성공 시에만 채워짐) | 400, 404 |
+| POST | `/api/v1/conversations/{id}/messages` | 메시지 저장 + Decision Agent 동기 판단(승인 정책에 따라 Agent task 큐잉) | `{ content, aiProvider, pins? }` — **`aiProvider` 필수**(#364). `pins` 는 프리뷰에서 짚은 곳 5개까지(#575, 아래) | 201 `{ messageId, conversationId, role, content, tokenCount, createdAt, taskId, kind, pins }`(`taskId`는 판단 성공 시에만 채워짐, `pins` 는 칩 `[{position, label}]`) | 400, 404 |
 
 ### 4.5 Agent — `com.example.dvely.agent.presentation` (8)
 
@@ -473,6 +473,11 @@ Accept: text/event-stream
 
 FE 가 실제로 바뀌어야 하는 것은 세 가지입니다.
 
+- **프리뷰에서 짚기(#575, Dvely_FE #211).** 프리뷰 iframe 문서에는 짚기 브리지가 들어 있습니다(설계 `docs/device-preview-share-design.md` §16).
+  - iframe 에 `postMessage({qeploy:'pin', v:1, type:'hello'}, '*')` 를 보내 `{qeploy:'pin', v:1, type:'ready', caps}` 가 오면 짚을 수 있습니다. 1.5초 안에 안 오면 짚기 버튼을 끕니다.
+  - `hover {x, y}` → `hit {x, y, bounds?}`(테두리 그리기), `probe {id:'p1', x, y}` · `probe {id, rect:{x,y,w,h}}` · `probe {id, screen:true}` → `result {id, result}`, `scroll {dx, dy}`. 좌표는 iframe 뷰포트에 대한 0~1 비율입니다.
+  - 받는 쪽은 `event.source === iframe.contentWindow` 이고 `data.qeploy === 'pin'` 인 것만 받습니다(origin 은 `"null"`). iframe 에 `sandbox` 속성은 달지 않습니다(쿠키가 빠져 401).
+  - 보낼 때 `pins: [{result, scope, peers?}]`(`result` 는 받은 그대로, `scope` 는 고른 사다리 칸, `peers` 는 고른 칸에 `peers` 가 있을 때 "같은 것 모두"). 웹 결과에는 문장 칸(`kind: "text"`)이 요소 칸 앞에 올 수 있고 그때 `defaultScope` 는 1 이다(#694 PR-6). 형식이 틀리거나 6개 이상이면 400 이고 아무것도 저장되지 않으니 입력창을 지우지 않습니다.
 - **`aiProvider` 를 생략할 수 없습니다.** `POST /conversations/{id}/messages` 에서도 필수가 됐습니다(예전에는 생략 시 서버 기본 제공자로 실행). 비워 보내면 **400** 입니다. `POST /agent/decision` 은 원래부터 필수였습니다.
 - **`GET /agent/ai-providers` 의 의미가 바뀌었습니다.** 이제 "배포가 키를 가진 제공자"가 아니라 **"이 사용자가 키를 등록한 제공자"** 목록입니다. 키를 하나도 등록하지 않았으면 **빈 배열**이 옵니다 — 그 상태에서는 입력을 잠그고 키 등록(`/api/v1/ai-credentials`)으로 보내면 됩니다.
 - **키가 없으면 `AI_CREDENTIAL_NOT_REGISTERED`(400)** 입니다. 코딩 에이전트뿐 아니라 **모든 AI 실행 경로**(계획·채팅·코드 생성)가 이 코드를 낼 수 있습니다. `message` 에 어느 벤더 키가 없는지 담기므로 그대로 안내해도 됩니다.
@@ -801,6 +806,15 @@ PUT /api/v1/ai-credentials/ANTHROPIC
 키를 등록하지 않은 채 AI 실행을 요청하면 `400 AI_CREDENTIAL_NOT_REGISTERED` 가 온다. 코딩 에이전트뿐 아니라 **벤더 제공자를 지정한 계획·채팅·코드 생성도 마찬가지**다(#364) — 서버가 운영자 키로 대신 채워주는 경로 자체가 없다(제공사 약관상 사용자를 대신한 결제·중개가 금지되고, 공개 운영에서는 로그인한 누구나 운영자에게 과금할 수 있는 구멍이 된다). FE 는 이 코드를 받으면 키 등록 화면으로 보내면 된다.
 
 키에 공백·제어문자가 있으면 400 이다. 컨테이너 환경변수로 그대로 주입되는 값이라, 개행이 섞여 붙여넣어진 키를 조용히 받지 않는다.
+
+**코딩 에이전트 기본 스킬(#725)** — `com.example.dvely.agentskill.presentation` (2). 등록한 키로 도는 `CLAUDE_CODE` · `CODEX` 에 기본으로 붙는 스킬과 그 스위치다. 기본은 켜짐이고, 끄면 다음 실행부터 아무것도 붙지 않는다. 응답은 다른 API 와 같은 envelope 다(`data` 안, `ai-providers` 와 같은 방식). 자세한 계약은 `api.md` §9.7.
+
+| 메서드 | 경로 | 용도 |
+|---|---|---|
+| GET | `/api/v1/agent/skills` | `data: {enabled, appliesTo, skills[{name, summary, source, sourceUrl, license}]}`. 한 번도 바꾸지 않았으면 `enabled: true` |
+| PUT | `/api/v1/agent/skills` | `{"enabled": false}` → `data` 에 같은 모양으로 바뀐 값. `enabled` 가 없으면 400. PAT 로는 못 바꾼다(403) |
+
+`skills` 는 꺼져 있어도 같은 목록이 온다(켜면 무엇이 붙는지 보여 주는 용도). `sourceUrl` 은 Qeploy 가 쓴 스킬이면 `null` 이다.
 
 ---
 

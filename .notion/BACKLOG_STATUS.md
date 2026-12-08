@@ -51,7 +51,7 @@ Issue #56(결과 승인 2단계)은 PRD 201개 백로그 원장에 대응 BI 번
 
 PRD 201개 원장에 BI 번호가 없는 2026-09 이후 작업 — BYOK(#242·#325·#364), PAT·MCP·CLI(#304·#451·#453·#471), 퍼블리싱 템플릿(#318), 성능 10개 단위(#335~#345 — 그중 #344 는 9-2 만 남아 열려 있다), 결과 승인·프리뷰 회수 정합(#376·#380·#401·#461), 응답 언어(#469) 등 — 은 이 보드에 올리지 않는다(`ROADMAP.md`·`state.md` 참고).
 
-2026-11-18 7차 갱신: **BI-037 Doing → Done**(Issue #599). 에이전트 커밋 메시지가 고정 문구 `feat: apply Qeploy Agent task <taskId>` 에서 계획의 CODE 스텝 사용자 요약(`userSummary`)을 제목으로 쓰는 형식으로 바뀌었다 — 마지막 줄은 `Qeploy-Task: <taskId>` 트레일러이고, 요약이 없으면 예전 문구를 쓴다(`AgentCommitMessage`, `state.md` §4.79). Conventional Commits 접두사는 붙이지 않고, 사용자 지정 커밋 템플릿은 범위 밖이다.
+2026-11-18 7차 갱신: **BI-037 Doing → Done**(Issue #599). 에이전트 커밋 메시지가 고정 문구 `feat: apply Qeploy Agent task <taskId>` 에서 계획의 CODE 스텝 사용자 요약(`userSummary`)을 제목으로 쓰는 형식으로 바뀌었다 — 마지막 줄은 `Qeploy-Task: <taskId>` 트레일러이고, 요약이 없으면 예전 문구를 쓴다(`AgentCommitMessage`, `state.md` §4.91). Conventional Commits 접두사는 붙이지 않고, 사용자 지정 커밋 템플릿은 범위 밖이다.
 
 ## Todo
 

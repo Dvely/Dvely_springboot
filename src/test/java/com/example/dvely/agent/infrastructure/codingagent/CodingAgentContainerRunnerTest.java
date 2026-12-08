@@ -253,6 +253,22 @@ class CodingAgentContainerRunnerTest {
         assertThat(outcome.timedOut()).isFalse();
     }
 
+    /** #600: 도는 동안 stdout 을 줄 단위로 넘긴다. stderr 는 넘기지 않고, 끝에 줄바꿈이 없는 마지막 줄도 넘긴다 */
+    @Test
+    void handsStdoutLinesToTheListenerAsTheyArrive() {
+        stubImagePresent();
+        stubContainerLifecycle();
+        stubExec(true, 0, "{\"type\":\"system\"}\n{\"type\":\"result\",\"result\":\"끝\"}", "경고");
+        java.util.List<String> lines = new java.util.ArrayList<>();
+
+        ContainerRunOutcome outcome = runner.run("/host/checkout", null, List.of("claude", "-p", "hi"),
+                Duration.ofSeconds(5), lines::add);
+
+        assertThat(lines).containsExactly("{\"type\":\"system\"}", "{\"type\":\"result\",\"result\":\"끝\"}");
+        assertThat(outcome.stdout()).endsWith("\"끝\"}");
+        assertThat(outcome.stderr()).isEqualTo("경고");
+    }
+
     @Test
     void reportsATimeoutWhenTheExecNeverCompletes() {
         stubImagePresent();
@@ -500,5 +516,104 @@ class CodingAgentContainerRunnerTest {
 
         // Nothing has run yet, so the caller is allowed to retry this one.
         assertThatThrownBy(this::run).isInstanceOf(CodingAgentProvisionException.class);
+    }
+
+    // ── 기본 스킬 스테이징(#725) ────────────────────────────────
+
+    private static final CodingAgentContainerRunner.StagedTree PLUGIN = new CodingAgentContainerRunner.StagedTree(
+            "/opt", java.util.Map.of(
+                    "qeploy-skills/.claude-plugin/plugin.json", "{\"name\":\"qeploy-skills\"}",
+                    "qeploy-skills/skills/frontend-design/SKILL.md", "---\nname: frontend-design\n---\n본문"));
+
+    @Test
+    void stagesATreeWithItsDirectoriesBeforeTheFirstExec() throws Exception {
+        stubImagePresent();
+        stubContainerLifecycle();
+        stubExec(true, 0, "ok", "");
+
+        runner.run("/host/checkout",
+                new CodingAgentContainerRunner.Credential.EnvVar("ANTHROPIC_API_KEY", "sk-ant-secret"),
+                List.of("claude", "-p", "hi"), Duration.ofSeconds(5), null, List.of(PLUGIN));
+
+        // Two uploads: the tree, then the key. The tree goes first, before anything runs.
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(copyCmd, execCreateCmd);
+        order.verify(copyCmd).withRemotePath("/opt");
+        order.verify(copyCmd).withRemotePath("/run");
+        order.verify(execCreateCmd).withCmd(any(String[].class));
+
+        ArgumentCaptor<java.io.InputStream> tarStreams = ArgumentCaptor.captor();
+        verify(copyCmd, times(2)).withTarInputStream(tarStreams.capture());
+        java.util.Map<String, TarArchiveEntry> entries = new java.util.LinkedHashMap<>();
+        java.util.Map<String, String> bodies = new java.util.HashMap<>();
+        try (TarArchiveInputStream tar = new TarArchiveInputStream(tarStreams.getAllValues().getFirst())) {
+            for (TarArchiveEntry entry = tar.getNextEntry(); entry != null; entry = tar.getNextEntry()) {
+                entries.put(entry.getName(), entry);
+                if (!entry.isDirectory()) {
+                    bodies.put(entry.getName(), new String(tar.readAllBytes(), StandardCharsets.UTF_8));
+                }
+            }
+        }
+        // Parents before children, so the daemon never has to imply a directory with its own mode.
+        assertThat(entries.keySet()).containsExactly(
+                "qeploy-skills/",
+                "qeploy-skills/.claude-plugin/",
+                "qeploy-skills/skills/",
+                "qeploy-skills/skills/frontend-design/",
+                "qeploy-skills/.claude-plugin/plugin.json",
+                "qeploy-skills/skills/frontend-design/SKILL.md");
+        entries.forEach((name, entry) -> {
+            if (name.endsWith("/")) {
+                assertThat(entry.isDirectory()).as(name).isTrue();
+                assertThat(entry.getMode() & 0777).as(name).isEqualTo(0755);
+            } else {
+                assertThat(entry.isFile()).as(name).isTrue();
+                assertThat(entry.getMode() & 0777).as(name).isEqualTo(0644);
+            }
+        });
+        assertThat(bodies.get("qeploy-skills/skills/frontend-design/SKILL.md")).endsWith("본문");
+        // The key still travels on its own, in its own 0600 archive — never inside the skills tree.
+        assertThat(bodies.values()).noneMatch(body -> body.contains("sk-ant-secret"));
+    }
+
+    @Test
+    void stagesNothingWhenThereIsNoTree() {
+        stubImagePresent();
+        stubContainerLifecycle();
+        stubExec(true, 0, "ok", "");
+
+        runner.run("/host/checkout", null, List.of("codex", "exec", "hi"), Duration.ofSeconds(5), null, List.of());
+
+        verify(dockerClient, never()).copyArchiveToContainerCmd(anyString());
+    }
+
+    @Test
+    void aFailedTreeUploadIsARetryableProvisionFailureAndRunsNothing() {
+        stubImagePresent();
+        stubContainerLifecycle();
+        stubExec(true, 0, "ok", "");
+        when(copyCmd.exec()).thenThrow(new NotFoundException("no such directory"));
+
+        // Nothing has run yet, so the adapter may retry on a fresh container — and this one is gone.
+        assertThatThrownBy(() -> runner.run("/host/checkout", null, List.of("codex", "exec", "hi"),
+                Duration.ofSeconds(5), null, List.of(PLUGIN)))
+                .isInstanceOf(CodingAgentProvisionException.class);
+        verify(dockerClient, never()).execCreateCmd(anyString());
+        verify(removeCmd).exec();
+    }
+
+    @Test
+    void aTreeRefusesPathsThatCouldLeaveItsDirectory() {
+        for (String bad : List.of("../etc/passwd", "a/../../b", "/etc/passwd", "a//b", "./a", "a/.", "")) {
+            assertThatThrownBy(() -> new CodingAgentContainerRunner.StagedTree("/opt", java.util.Map.of(bad, "x")))
+                    .as(bad)
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThatThrownBy(() -> new CodingAgentContainerRunner.StagedTree("opt", java.util.Map.of("a", "x")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new CodingAgentContainerRunner.StagedTree("/opt/../etc", java.util.Map.of("a", "x")))
+                .isInstanceOf(IllegalArgumentException.class);
+        // Dot-files are fine: the Claude plugin manifest lives in .claude-plugin/.
+        assertThat(new CodingAgentContainerRunner.StagedTree("/opt", java.util.Map.of("p/.claude-plugin/plugin.json", "{}"))
+                .files()).containsKey("p/.claude-plugin/plugin.json");
     }
 }

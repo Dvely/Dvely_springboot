@@ -43,11 +43,22 @@ public final class FeedbackPromptRenderer {
             screenText.add("화면 제목: " + title);
         }
 
+        boolean multi = renderPinned(out, element, screenText, true);
+        footer(out, feedback, notes, screenText, multi);
+        return out.toString();
+    }
+
+    /**
+     * 짚은 곳 줄들(§15.11 위쪽 요약). 화면 글은 {@code screenText} 에 모은다 — 펜스 블록에 넣는 것은 부르는 쪽이다.
+     * 서버 프리뷰 짚기(§16.6)도 같은 줄을 쓴다. 그쪽에는 번호 그린 화면이 없다({@code numberedImage}).
+     *
+     * @return 여러 곳이면 true
+     */
+    public static boolean renderPinned(StringBuilder out, JsonNode element, List<String> screenText, boolean numberedImage) {
         List<JsonNode> places = com.example.dvely.deviceshare.application.session.PinResultSanitizer.places(element);
         if (places.size() > 1) {
-            renderPlaces(out, places, screenText);
-            footer(out, feedback, notes, screenText, true);
-            return out.toString();
+            renderPlaces(out, places, screenText, numberedImage);
+            return true;
         }
 
         JsonNode node = element.path("element");
@@ -80,7 +91,7 @@ public final class FeedbackPromptRenderer {
         } else if (!region) {
             out.append("- 짚은 요소: 찾지 못함(").append(reason(element.path("reason").asText(""))).append(")\n");
         }
-        chosen.ifPresent(scope -> out.append("- 고른 범위: ").append(scopeLine(scope, element)).append('\n'));
+        chosen.ifPresent(scope -> out.append("- 고른 범위: ").append(withPeers(scopeLine(scope, element), element)).append('\n'));
         // 영역 안 요소들과 빈 자리 둘레의 글은 "화면에서 읽은 글" 에(§15.11)
         JsonNode members = element.path("members");
         int memberNo = 0;
@@ -108,7 +119,7 @@ public final class FeedbackPromptRenderer {
         }
         chosen.map(scope -> inline(scope.path("text").asText("")))
                 .filter(text -> !text.isEmpty() && !"element".equals(chosen.get().path("kind").asText()))
-                .ifPresent(text -> screenText.add("고른 범위: " + text));
+                .ifPresent(text -> screenText.add(("text".equals(chosen.get().path("kind").asText()) ? "고칠 글: " : "고른 범위: ") + text));
         JsonNode point = element.path("point");
         if (point.path("x").isNumber()) {
             out.append("- 짚은 위치: 가로 ").append(percent(point.path("x").asDouble()))
@@ -165,8 +176,7 @@ public final class FeedbackPromptRenderer {
             }
         }
 
-        footer(out, feedback, notes, screenText, false);
-        return out.toString();
+        return false;
     }
 
     /** 남긴 사람, 화면에서 읽은 글, 요청, 이어진 대화. 한 곳·여러 곳이 같이 쓴다 */
@@ -210,8 +220,9 @@ public final class FeedbackPromptRenderer {
      * 짚은 곳 여러 개(§15.5·§15.11). 곳마다 번호(①②…)를 달고 고른 범위를 한 줄로 말한다. 번호는 번호 그린 화면·뷰어 배지와 같다.
      * 소스 후보는 곳마다 두 개, 합쳐서 다섯 개까지 번호를 달아 적는다.
      */
-    private static void renderPlaces(StringBuilder out, List<JsonNode> places, List<String> screenText) {
-        out.append("- 짚은 곳 ").append(places.size()).append("개(번호를 그린 화면 이미지와 같은 번호)\n");
+    private static void renderPlaces(StringBuilder out, List<JsonNode> places, List<String> screenText, boolean numberedImage) {
+        out.append("- 짚은 곳 ").append(places.size())
+                .append(numberedImage ? "개(번호를 그린 화면 이미지와 같은 번호)\n" : "개\n");
         List<List<JsonNode>> hintsByPlace = new ArrayList<>();
         for (int i = 0; i < places.size(); i++) {
             JsonNode place = places.get(i);
@@ -226,9 +237,9 @@ public final class FeedbackPromptRenderer {
             } else if ("region".equals(kind)) {
                 out.append(regionLine(place));
             } else if (!kind.isEmpty() && !"element".equals(kind)) {
-                out.append(scopeLine(chosen.get(), place));
+                out.append(withPeers(scopeLine(chosen.get(), place), place));
             } else if (node.isObject()) {
-                out.append("요소 ").append(elementLine);
+                out.append(withPeers("요소 " + elementLine, place));
             } else {
                 out.append("빈 곳");
                 JsonNode point = place.path("point");
@@ -275,7 +286,7 @@ public final class FeedbackPromptRenderer {
             }
             chosen.map(scope -> inline(scope.path("text").asText("")))
                     .filter(t -> !t.isEmpty() && !"element".equals(kind))
-                    .ifPresent(t -> screenText.add(no + " 고른 범위: " + t));
+                    .ifPresent(t -> screenText.add(no + ("text".equals(kind) ? " 고칠 글: " : " 고른 범위: ") + t));
             JsonNode hints = place.path("sourceHints");
             int chosenIndex = place.path("scope").asInt(place.path("defaultScope").asInt(0));
             hintsByPlace.add(hints.isArray()
@@ -391,6 +402,10 @@ public final class FeedbackPromptRenderer {
         if ("element".equals(kind)) {
             return "짚은 요소 하나";
         }
+        if ("text".equals(kind)) {
+            // §15.7·§15.11: 문장은 "화면에서 읽은 글" 의 "고칠 글" 에 있다
+            return "고칠 글 — 짚은 요소 안의 문장 하나다(아래 \"화면에서 읽은 글\" 의 \"고칠 글\"). 그 글자만 바꾸면 된다";
+        }
         if ("region".equals(kind)) {
             return regionLine(element);
         }
@@ -414,6 +429,17 @@ public final class FeedbackPromptRenderer {
             line.append(" — 짚은 요소를 품은 범위를 골랐다");
         }
         return line.toString();
+    }
+
+    /**
+     * §15.3·§15.11: "같은 것 모두" 를 골랐으면 한 곳이 아니라 그 모양 전부다. 예: {@code 같은 것 5개 모두(컴포넌트 PlanCard)}
+     */
+    static String withPeers(String line, JsonNode place) {
+        return com.example.dvely.deviceshare.application.session.PinResultSanitizer.chosenPeers(place)
+                .map(peers -> "같은 것 " + peers.path("count").asInt() + "개 모두("
+                        + ("짚은 요소 하나".equals(line) ? "짚은 요소와 같은 모양" : line)
+                        + ") — 한 곳이 아니라 이 모양 전부를 고치라는 뜻이다")
+                .orElse(line);
     }
 
     /** 끈 영역 그대로(§15.4·§15.11): 안의 요소들, 비었으면 둘레. 글자는 "화면에서 읽은 글" 에 번호로 있다 */
@@ -456,7 +482,7 @@ public final class FeedbackPromptRenderer {
     }
 
     /** 글 안의 가장 긴 백틱 줄보다 하나 긴 펜스로 감싼다. */
-    static void fence(StringBuilder out, String text, String indent) {
+    public static void fence(StringBuilder out, String text, String indent) {
         String body = text == null ? "" : text.replaceAll("[\\p{Cntrl}&&[^\\n\\t]]", "");
         int longest = 0;
         int run = 0;
@@ -473,7 +499,7 @@ public final class FeedbackPromptRenderer {
     }
 
     /** 한 줄로 만든다. 줄바꿈·제어 문자는 공백이 된다. */
-    static String inline(String value) {
+    public static String inline(String value) {
         return value == null ? "" : value.replaceAll("\\p{Cntrl}", " ").strip();
     }
 
@@ -507,6 +533,7 @@ public final class FeedbackPromptRenderer {
             case "COMPONENT" -> "컴포넌트 이름";
             case "ID" -> "요소 id";
             case "TEXT" -> "보이는 텍스트";
+            case "CLASS" -> "클래스 이름";
             default -> "";
         };
     }

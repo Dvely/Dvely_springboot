@@ -151,6 +151,15 @@ public class PreviewSessionEntity {
     }
 
     /**
+     * 같은 프로젝트의 다음 작업이 이 프리뷰를 이어 받는다(저장소 없는 프로젝트 — 작업물이 이 컨테이너 안에만 있다).
+     * 컨테이너·주소·토큰은 그대로다. 사람이 보던 프리뷰가 그대로 다음 작업의 작업 공간이 된다.
+     */
+    public void rebindTask(String taskId, Long conversationId) {
+        this.taskId = taskId;
+        this.conversationId = conversationId;
+    }
+
+    /**
      * accessToken을 새로 발급하고 공개 주소를 그에 맞춰 갱신한다 (Issue #77 G4).
      *
      * <p>기존 토큰은 이 시점에 죽는다 — 채팅 기록·브라우저 히스토리·화면 공유로 흘러나간 예전

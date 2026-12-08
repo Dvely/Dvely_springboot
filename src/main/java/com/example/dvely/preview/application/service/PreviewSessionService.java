@@ -54,6 +54,51 @@ public class PreviewSessionService implements DeadPreviewSessionReclaimer {
     @Autowired(required = false)
     private PreviewReadinessProbe readinessProbe;
 
+    /**
+     * 같은 프로젝트에 살아 있는 프리뷰가 있으면 이 작업이 이어 받는다 — 저장소 없는 프로젝트의 후속 요청용.
+     *
+     * <p>저장소가 없으면 앞 작업이 만든 앱은 그 프리뷰 컨테이너 안에만 있다. 작업마다 새 빈 컨테이너를 만들면
+     * "이 버튼만 크게" 같은 후속 요청이 빈 작업 공간에서 시작해, 에이전트가 고칠 앱이 없다(2026-11-26 로컬 실측에서는
+     * 세션 행을 손으로 옮겨 이었다). 저장소가 있는 프로젝트는 부르지 않는다 — 그쪽은 저장소에서 받아 온다.</p>
+     *
+     * <p>앞 작업이 아직 돌고 있으면 이어 받지 않는다(그 작업이 쓰는 중이다). 끝났거나 사람의 결정(저장소 연결 등)을
+     * 기다리는 중이면 이어 받는다 — 그 결정은 이제 이 작업의 결과(앞 작업물 + 이번 변경)로 다시 묻게 된다.</p>
+     *
+     * @return 이어 받았으면 true
+     */
+    @Transactional
+    public boolean adoptProjectPreview(String taskId) {
+        AgentTask task = taskStore.get(taskId);
+        if (task == null || task.projectId() == null) {
+            return false;
+        }
+        if (repository.findByTaskIdAndStatus(taskId, PreviewSessionStatus.ACTIVE.name()).isPresent()) {
+            return false;
+        }
+        Optional<PreviewSessionEntity> latest = repository.findFirstByProjectIdAndOwnerUserIdAndStatusOrderByLastAccessedAtDesc(
+                task.projectId(), task.ownerUserId(), PreviewSessionStatus.ACTIVE.name());
+        if (latest.isEmpty() || !dockerService.isContainerRunning(latest.get().getContainerId())) {
+            return false;
+        }
+        PreviewSessionEntity session = latest.get();
+        String previous = session.getTaskId();
+        if (previous != null && !previous.equals(taskId)) {
+            AgentTask previousTask = taskStore.get(previous);
+            if (previousTask != null && !ADOPTABLE_AFTER.contains(previousTask.status())) {
+                return false;
+            }
+        }
+        session.rebindTask(taskId, task.conversationId());
+        touch(session); // 만료를 늘리며 저장한다
+        log.info("[PreviewSession] 같은 프로젝트의 프리뷰를 이어 받음: sessionId={} taskId={} 앞 작업={}",
+                session.getId(), taskId, previous);
+        return true;
+    }
+
+    /** 이 상태의 작업이 쓰던 프리뷰는 다음 작업이 이어 받아도 된다 */
+    private static final java.util.Set<TaskStatus> ADOPTABLE_AFTER = java.util.EnumSet.of(
+            TaskStatus.DONE, TaskStatus.WAITING_RESULT_APPROVAL, TaskStatus.CANCELLED, TaskStatus.FAILED);
+
     public PreviewSessionInfo acquire(String taskId) {
         AgentTask task = taskStore.get(taskId);
         if (task == null) {

@@ -66,7 +66,7 @@ AuditRecorder(횡단) ──→ Project/Deploy Agent/ResultApprovalGate/ResultAp
 
 현재 중요한 경계:
 
-- Chat 메시지 저장은 Decision Agent 실행으로 바로 이어진다(더 이상 별도 진입점이 아니다. §7 참고). CHAT으로 분류된 요청은 `ChatAgentService`가, 서버/서비스 운영 질의는 Cloud Ops Agent가 처리한다(§8 참고).
+- Chat 메시지 저장은 Decision Agent 실행으로 바로 이어진다(더 이상 별도 진입점이 아니다. §7 참고). 메시지에 프리뷰에서 짚은 곳(`pins`, #575)이 있으면 `chat_message_pins` 에 함께 저장되고, `AgentMessageService`(계획 이력)와 `CodeAgentService`(CODE 지시)가 `PreviewPinService` 로 그 블록을 붙인다. 짚기 결과는 Preview 게이트웨이가 문서에 넣은 브리지가 만든다(설계 §16). CHAT으로 분류된 요청은 `ChatAgentService`가, 서버/서비스 운영 질의는 Cloud Ops Agent가 처리한다(§8 참고).
 - Agent task, plan, PreviewSession은 DB에 영속화되며 DB queue worker가 lease로 실행을 claim한다(메모리 전용이 아니다. §8 참고).
 - PreviewSession은 Agent를 거치지 않는 경로로도 만들어진다(Issue #94): `Project → ProjectPreviewService → Docker PreviewSession(task_id NULL)`. 준비(clone/build/serve)는 `previewExecutor`에서 비동기로 돌고, 절차 자체는 CODE 스텝과 `PreviewWorkspaceService`를 공유한다.
 - Deployment는 프로젝트 `frontendHostingType` 으로 갈린다 — `GITHUB_PAGES`(workflow), `S3`(사용자 AWS 버킷, worker 안에서 동기 완료), `EC2`(Provisioning 의 웹 전용 서버로 위임, `SERVER_PROVISION` 승인). 백엔드는 Provisioning(EC2·RDS/EC2 DB)이 사용자 AWS 계정에 만든다(`api.md` §10.1·§19, `state.md` §3.11).
@@ -1174,6 +1174,22 @@ LLM 호출에 실릴 키가 어디서 오는지. **배포 설정에서 오는 �
 - **코딩 에이전트는 두 경로로 갈린다** — 계획·채팅은 위 chat-completions 경로로, 코드 생성은 `CodeAgentService` → `CodingAgentWorkspaceBridge` → `CodingAgentExecutionService`(벤더 CLI)로 간다. 양쪽이 **같은 벤더 크리덴셜**을 읽으므로 사용자는 키를 한 번만 등록한다.
 - `CodingAgentWorkspaceBridge` 가 CLI 에 넘기는 프롬프트는 결과 요약을 요청과 같은 언어로(알 수 없으면 한국어) 쓰라고 지시한다(#469, PR #470). 그 요약이 태스크 `summary` 와 결과 메시지로 그대로 사용자에게 간다.
 - `GET /agent/ai-providers`(`AiProviderQueryService`)도 같은 크리덴셜을 근거로 목록을 낸다. 배포 설정 키를 보지 않는다.
+- **기본 스킬(#725)** 은 키와 별개로 같은 코드 생성 경로를 탄다. 키가 아니라 사용자 설정(`coding_agent_preferences`)에서 온다.
+
+```text
+CodeAgentService (CLAUDE_CODE·CODEX 갈래에서만)
+→ AgentSkillService.skillsFor(userId)              ← agentskill 패키지. 행 없으면 켜짐, 끄면 CodingAgentSkills.NONE
+   → DefaultSkillCatalog (classpath coding-agent/skills/, 기동 때 한 번 읽음)
+→ CodingAgentWorkspaceBridge.run(…, skills)        ← "읽고 따르라" 안내(스킬이 있을 때만). Claude 는 SKILL.md 경로까지, Codex 는 이름만
+→ CodingAgentExecutionService.run(…, skills)       ← CodingAgentCommand.skills 에 싣는다
+→ ClaudeCodeCliAdapter / CodexCliAdapter           ← CodingAgentSkillLayout: 넣을 자리·플래그
+   · Claude: /opt/qeploy-skills (plugin) + --allowedTools Read(//opt/qeploy-skills/**) --plugin-dir /opt/qeploy-skills
+   · Codex : /etc/codex/skills (플래그 없음)
+→ CodingAgentContainerRunner.run(…, staged)        ← 컨테이너 시작 뒤·첫 exec 전 archive API 로 넣는다(워크스페이스 밖)
+```
+
+- 의존 방향: `agent.application.service`(CodeAgentService) → `agentskill.application`. `agentskill` → `agent`(포트 타입 `CodingAgentSkills`·`AiProvider`). `agentskill` 은 `aiaccount` 를 모른다.
+- `GET·PUT /api/v1/agent/skills`(`AgentSkillController`) 가 같은 서비스로 스위치를 읽고 쓴다(api.md §9.7).
 
 ## 20. 내 기기 프리뷰 공유 연결 (Issue #652 · #656)
 

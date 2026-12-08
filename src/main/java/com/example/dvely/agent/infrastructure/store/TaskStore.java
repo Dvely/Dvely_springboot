@@ -63,7 +63,7 @@ public class TaskStore {
     @Transactional
     public void save(AgentTask task) {
         runRepository.save(AgentRunEntity.from(task));
-        appendEvent(task.taskId(), "CREATED", task.status(), "Agent task가 생성되었습니다.");
+        appendEvent(task.taskId(), "CREATED", task.status(), "요청을 받았습니다.");
     }
 
     @Transactional(readOnly = true)
@@ -260,7 +260,8 @@ public class TaskStore {
     public void enqueue(String taskId) {
         AgentRunEntity run = requireRun(taskId);
         run.enqueue(false);
-        appendEvent(taskId, "QUEUED", TaskStatus.QUEUED, "Agent task 실행을 대기합니다.");
+        // 타임라인에 그대로 보이는 글이라 사용자 말로 쓴다(내부 용어 "Agent task"·"worker" 를 쓰지 않는다)
+        appendEvent(taskId, "QUEUED", TaskStatus.QUEUED, "실행 순서를 기다리고 있습니다.");
         signalWorkQueued();
     }
 
@@ -335,7 +336,7 @@ public class TaskStore {
                         taskId,
                         "STARTED",
                         TaskStatus.RUNNING,
-                        "Agent worker가 task 실행을 시작했습니다."
+                        "작업을 시작했습니다."
                 ))
                 .toList();
     }
@@ -890,6 +891,26 @@ public class TaskStore {
         } catch (RuntimeException e) {
             log.warn("스텝 진행 이벤트 적재 실패(작업은 계속): taskId={} type={} step={}/{}",
                     taskId, type, stepIndex, stepTotal, e);
+        }
+    }
+
+    /**
+     * 코딩 에이전트가 도는 동안 한 일 한 줄(#600). 태스크 상태는 건드리지 않고, 가장 최근 단계 이벤트의 단계 정보를
+     * 그대로 달아 화면의 단계 막대·아이콘이 지금 단계에 머물게 한다.
+     *
+     * <p>{@link #appendStepEvent} 처럼 실패해도 작업을 멈추지 않는다. 컨테이너 출력 스레드에서 불린다.</p>
+     */
+    @Transactional
+    public void appendActivityEvent(String taskId, String type, String message) {
+        try {
+            AgentRunEventEntity step = eventRepository.findFirstByTaskIdAndStepIndexIsNotNullOrderByIdDesc(taskId).orElse(null);
+            eventRepository.save(new AgentRunEventEntity(taskId, type, TaskStatus.RUNNING, message,
+                    step == null ? null : step.getStepIndex(),
+                    step == null ? null : step.getStepTotal(),
+                    step == null ? null : step.getAgentType()));
+            signalEventAppended(taskId);
+        } catch (RuntimeException e) {
+            log.warn("코딩 에이전트 진행 이벤트 적재 실패(작업은 계속): taskId={} type={}", taskId, type, e);
         }
     }
 

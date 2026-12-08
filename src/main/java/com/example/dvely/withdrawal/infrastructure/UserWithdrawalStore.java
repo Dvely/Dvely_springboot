@@ -100,7 +100,7 @@ public class UserWithdrawalStore {
 
     /** 직접 지우지 않고 부모의 ON DELETE CASCADE 로 함께 지워지는 테이블. */
     public static final Set<String> CASCADED_TABLES = Set.of(
-            "chat_messages",                       // chat_sessions
+            "chat_messages",                       // chat_sessions. 메시지에 붙은 짚은 곳(chat_message_pins, #575)도 메시지 CASCADE 로 함께
             "ai_provider_credentials",             // users
             "api_tokens",                          // users
             "environment_variables",               // projects
@@ -109,8 +109,9 @@ public class UserWithdrawalStore {
             "project_cloud_connection_settings",   // projects, cloud_connections
             "project_infrastructure_settings",     // projects
             "provisioned_databases",               // projects
-            "device_share_links"                   // users (#652). 연결된 공유는 DeviceShareService 가 15초 안에 끊는다.
+            "device_share_links",                  // users (#652). 연결된 공유는 DeviceShareService 가 15초 안에 끊는다.
                                                    // 그 아래 짚기 피드백 3개 테이블(#681)도 링크 CASCADE 로 함께 지워진다
+            "coding_agent_preferences"             // users (#725)
     );
 
     private final EntityManager entityManager;
