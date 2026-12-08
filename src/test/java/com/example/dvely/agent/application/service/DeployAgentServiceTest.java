@@ -17,6 +17,7 @@ import static org.mockito.Mockito.when;
 import com.example.dvely.agent.application.dto.AgentStep;
 import com.example.dvely.agent.domain.value.AgentType;
 import com.example.dvely.agent.infrastructure.docker.ContainerGitCredentials;
+import com.example.dvely.agent.infrastructure.store.TaskStore;
 import com.example.dvely.agent.infrastructure.docker.DockerContainerService;
 import com.example.dvely.agent.infrastructure.store.InputWaitStore;
 import com.example.dvely.audit.application.AuditEvent;
@@ -78,7 +79,8 @@ class DeployAgentServiceTest {
                 projectRepository,
                 deploymentFacade,
                 mock(InputWaitStore.class),
-                new PreviewBranchPushService(dockerService, new ContainerGitCredentials(dockerService), mock(ServerPreviewBranch.class)),
+                new PreviewBranchPushService(dockerService, new ContainerGitCredentials(dockerService), mock(ServerPreviewBranch.class),
+                        new AgentCommitMessage(mock(TaskStore.class))),
                 auditRecorder
         );
         Project project = boundProject();
@@ -123,10 +125,13 @@ class DeployAgentServiceTest {
 
         assertThat(result.summary()).contains("승인된 변경 사항의 GitHub Pages 배포 요청", "배포 ID: 51");
         verify(dockerService).execWithExitCode("container-1", "cd /workspace/app && git checkout -B preview");
+        // 계획이 없으면(이 테스트는 TaskStore 가 비어 있다) 예전 제목에 태스크 트레일러가 붙는다(#599)
+        String message = "feat: apply Qeploy Agent task task123\n\nQeploy-Task: task123\n";
         verify(dockerService).execWithExitCode(
                 "container-1",
-                "cd /workspace/app && git diff --cached --quiet || "
-                        + "git commit -m 'feat: apply Qeploy Agent task task123'"
+                "cd /workspace/app && git diff --cached --quiet || (printf %s '"
+                        + java.util.Base64.getEncoder().encodeToString(message.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                        + "' | base64 -d | git commit -F -)"
         );
         // push 는 자격이 필요해 env 를 함께 넘기는 3-인자 exec 로 가고, authed() 가 설정 검사를 앞에 두고
         // `git -c ... -c credential.helper=... push` 로 쪼갠다 (#413). 명령 전문 대신 서브커맨드로 맞춘다.
@@ -175,7 +180,8 @@ class DeployAgentServiceTest {
         DeployAgentService service = new DeployAgentService(
                 dockerService, previewSessionService, githubRepositoryPort, userRepository,
                 authCommandService, projectRepository, deploymentFacade, mock(InputWaitStore.class),
-                new PreviewBranchPushService(dockerService, new ContainerGitCredentials(dockerService), mock(ServerPreviewBranch.class)), auditRecorder
+                new PreviewBranchPushService(dockerService, new ContainerGitCredentials(dockerService), mock(ServerPreviewBranch.class),
+                        new AgentCommitMessage(mock(TaskStore.class))), auditRecorder
         );
         when(previewSessionService.findByTaskId("task123"))
                 .thenReturn(Optional.of(new PreviewSessionInfo(
@@ -234,7 +240,8 @@ class DeployAgentServiceTest {
         DeployAgentService service = new DeployAgentService(
                 dockerService, previewSessionService, githubRepositoryPort, userRepository,
                 authCommandService, projectRepository, deploymentFacade, mock(InputWaitStore.class),
-                new PreviewBranchPushService(dockerService, new ContainerGitCredentials(dockerService), mock(ServerPreviewBranch.class)),
+                new PreviewBranchPushService(dockerService, new ContainerGitCredentials(dockerService), mock(ServerPreviewBranch.class),
+                        new AgentCommitMessage(mock(TaskStore.class))),
                 mock(AuditRecorder.class)
         );
         Project notBound = notBoundProject();
@@ -285,7 +292,8 @@ class DeployAgentServiceTest {
         DeployAgentService service = new DeployAgentService(
                 dockerService, previewSessionService, githubRepositoryPort, userRepository,
                 authCommandService, projectRepository, deploymentFacade, mock(InputWaitStore.class),
-                new PreviewBranchPushService(dockerService, new ContainerGitCredentials(dockerService), mock(ServerPreviewBranch.class)),
+                new PreviewBranchPushService(dockerService, new ContainerGitCredentials(dockerService), mock(ServerPreviewBranch.class),
+                        new AgentCommitMessage(mock(TaskStore.class))),
                 mock(AuditRecorder.class)
         );
         Project notBound = notBoundProject();
@@ -336,7 +344,8 @@ class DeployAgentServiceTest {
         DeployAgentService service = new DeployAgentService(
                 dockerService, previewSessionService, githubRepositoryPort, userRepository,
                 authCommandService, projectRepository, deploymentFacade, mock(InputWaitStore.class),
-                new PreviewBranchPushService(dockerService, new ContainerGitCredentials(dockerService), mock(ServerPreviewBranch.class)),
+                new PreviewBranchPushService(dockerService, new ContainerGitCredentials(dockerService), mock(ServerPreviewBranch.class),
+                        new AgentCommitMessage(mock(TaskStore.class))),
                 mock(AuditRecorder.class)
         );
         Project notBound = notBoundProject();
@@ -388,7 +397,8 @@ class DeployAgentServiceTest {
         DeployAgentService service = new DeployAgentService(
                 dockerService, previewSessionService, githubRepositoryPort, userRepository,
                 authCommandService, projectRepository, deploymentFacade, mock(InputWaitStore.class),
-                new PreviewBranchPushService(dockerService, new ContainerGitCredentials(dockerService), mock(ServerPreviewBranch.class)),
+                new PreviewBranchPushService(dockerService, new ContainerGitCredentials(dockerService), mock(ServerPreviewBranch.class),
+                        new AgentCommitMessage(mock(TaskStore.class))),
                 mock(AuditRecorder.class)
         );
         Project notBound = notBoundProject();
@@ -435,7 +445,8 @@ class DeployAgentServiceTest {
         DeployAgentService service = new DeployAgentService(
                 dockerService, previewSessionService, githubRepositoryPort, userRepository,
                 authCommandService, projectRepository, deploymentFacade, mock(InputWaitStore.class),
-                new PreviewBranchPushService(dockerService, new ContainerGitCredentials(dockerService), mock(ServerPreviewBranch.class)),
+                new PreviewBranchPushService(dockerService, new ContainerGitCredentials(dockerService), mock(ServerPreviewBranch.class),
+                        new AgentCommitMessage(mock(TaskStore.class))),
                 mock(AuditRecorder.class)
         );
         Project project = boundProject();
@@ -476,7 +487,8 @@ class DeployAgentServiceTest {
         DeployAgentService service = new DeployAgentService(
                 dockerService, previewSessionService, githubRepositoryPort, userRepository,
                 authCommandService, projectRepository, deploymentFacade, mock(InputWaitStore.class),
-                new PreviewBranchPushService(dockerService, new ContainerGitCredentials(dockerService), mock(ServerPreviewBranch.class)),
+                new PreviewBranchPushService(dockerService, new ContainerGitCredentials(dockerService), mock(ServerPreviewBranch.class),
+                        new AgentCommitMessage(mock(TaskStore.class))),
                 mock(AuditRecorder.class)
         );
         Project project = boundProject();
@@ -513,7 +525,8 @@ class DeployAgentServiceTest {
                 projectRepository,
                 deploymentFacade,
                 mock(InputWaitStore.class),
-                new PreviewBranchPushService(dockerService, new ContainerGitCredentials(dockerService), mock(ServerPreviewBranch.class)),
+                new PreviewBranchPushService(dockerService, new ContainerGitCredentials(dockerService), mock(ServerPreviewBranch.class),
+                        new AgentCommitMessage(mock(TaskStore.class))),
                 mock(AuditRecorder.class)
         );
         when(previewSessionService.findByTaskId("task123")).thenReturn(Optional.empty());
@@ -554,7 +567,8 @@ class DeployAgentServiceTest {
                 projectRepository,
                 deploymentFacade,
                 mock(InputWaitStore.class),
-                new PreviewBranchPushService(dockerService, new ContainerGitCredentials(dockerService), mock(ServerPreviewBranch.class)),
+                new PreviewBranchPushService(dockerService, new ContainerGitCredentials(dockerService), mock(ServerPreviewBranch.class),
+                        new AgentCommitMessage(mock(TaskStore.class))),
                 mock(AuditRecorder.class)
         );
         when(previewSessionService.findByTaskId("task123")).thenReturn(Optional.empty());

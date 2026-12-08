@@ -30,6 +30,7 @@ public class PreviewBranchPushService {
     private final DockerContainerService dockerService;
     private final ContainerGitCredentials gitCredentials;
     private final ServerPreviewBranch serverPreviewBranch;
+    private final AgentCommitMessage commitMessage;
 
     /**
      * @param isNew 이 컨테이너에 재사용할 .git 이 없어 새로 init 해야 하면 true. 시작용 .gitignore 를
@@ -87,12 +88,23 @@ public class PreviewBranchPushService {
         execOrThrow(containerId, ContainerPaths.inApp("git add -A"), "git add");
         // 변경이 없으면 git diff --cached --quiet 가 0 으로 끝나 커밋을 건너뛴다. 변경이 있으면
         // 1 을 주고 커밋이 돌며, 그 커밋이 실패하면 전체가 0 이 아니다 — 그대로 실패로 본다.
-        execOrThrow(containerId,
-                ContainerPaths.inApp("git diff --cached --quiet || git commit -m 'feat: apply Qeploy Agent task "
-                        + taskId + "'"), "git commit");
+        execOrThrow(containerId, ContainerPaths.inApp("git diff --cached --quiet || " + commitCommand(taskId)),
+                "git commit");
         // remote 이름이 아니라 URL 로 보낸다. 인증 호출이 컨테이너 안 remote 설정을 따르지 않게 한다.
         execAuthedOrThrow(containerId, username, userToken,
                 ContainerPaths.inApp("git push " + remoteUrl + " HEAD:refs/heads/preview"), "git push");
+    }
+
+    /**
+     * 메시지는 계획 요약에서 온 문장이라(#599) 셸 문자열에 그대로 넣지 않는다. 작은따옴표 하나로 명령이 깨지고
+     * {@code $(...)} 는 컨테이너에서 실행된다. base64 로 바꿔 넘기고 컨테이너에서 풀어 표준 입력으로 준다 —
+     * base64 글자({@code A-Z a-z 0-9 + / =})는 셸이 해석하지 않는다. 앱 컨테이너는 모두 node:20-alpine 이라
+     * busybox {@code base64} 가 있다. 풀기에 실패하면 git 이 빈 메시지로 커밋을 거부해 실패로 드러난다.
+     */
+    private String commitCommand(String taskId) {
+        String encoded = Base64.getEncoder()
+                .encodeToString(commitMessage.forTask(taskId).getBytes(StandardCharsets.UTF_8));
+        return "(printf %s '" + encoded + "' | base64 -d | git commit -F -)";
     }
 
     /** 저장소 이름이 셸·URL 에 그대로 들어가므로 GitHub 이름 규칙 밖의 문자는 받지 않는다. */
