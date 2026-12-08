@@ -24,9 +24,9 @@ Issue #56(결과 승인 2단계)은 PRD 201개 백로그 원장에 대응 BI 번
 | Status | Count | 의미 |
 | --- | ---: | --- |
 | Todo | 3 | MVP 기준 다음에 바로 넣을 작업 |
-| Doing | 9 | 일부 구현됐지만 완성 기준이 남은 작업 |
+| Doing | 8 | 일부 구현됐지만 완성 기준이 남은 작업 |
 | Backlog | 7 | MVP 이후 확장 작업 |
-| Done | 163 | 현재 구현 완료로 판단되는 작업 |
+| Done | 164 | 현재 구현 완료로 판단되는 작업 |
 | Removed | 19 | 제품 흐름과 맞지 않거나 다른 task로 흡수할 작업 |
 
 이 보드의 남은 Todo/Doing/Backlog 항목은 `.notion/ROADMAP.md`의 "이후 백로그"(Audit Log → Issue #55~#57)로 재편성되었다. 두 문서가 다르면 `ROADMAP.md`를 우선한다.
@@ -51,6 +51,8 @@ Issue #56(결과 승인 2단계)은 PRD 201개 백로그 원장에 대응 BI 번
 
 PRD 201개 원장에 BI 번호가 없는 2026-09 이후 작업 — BYOK(#242·#325·#364), PAT·MCP·CLI(#304·#451·#453·#471), 퍼블리싱 템플릿(#318), 성능 10개 단위(#335~#345 — 그중 #344 는 9-2 만 남아 열려 있다), 결과 승인·프리뷰 회수 정합(#376·#380·#401·#461), 응답 언어(#469) 등 — 은 이 보드에 올리지 않는다(`ROADMAP.md`·`state.md` 참고).
 
+2026-11-18 7차 갱신: **BI-037 Doing → Done**(Issue #599). 에이전트 커밋 메시지가 고정 문구 `feat: apply Qeploy Agent task <taskId>` 에서 계획의 CODE 스텝 사용자 요약(`userSummary`)을 제목으로 쓰는 형식으로 바뀌었다 — 마지막 줄은 `Qeploy-Task: <taskId>` 트레일러이고, 요약이 없으면 예전 문구를 쓴다(`AgentCommitMessage`, `state.md` §4.79). Conventional Commits 접두사는 붙이지 않고, 사용자 지정 커밋 템플릿은 범위 밖이다.
+
 ## Todo
 
 ### EPIC 14. Project Settings API
@@ -60,10 +62,6 @@ PRD 201개 원장에 BI 번호가 없는 2026-09 이후 작업 — BYOK(#242·#3
 - [ ] **BI-165** · `P1` · `BE` · Domain Settings API — 설정 경로(`/settings/`)에는 없지만 도메인 관리 자체는 `DomainBindingController`·`DomainTlsController` 로 있다. 남은 것은 설정 화면용 계약을 따로 둘지의 결정(`state.md` §3.8)
 
 ## Doing
-
-### EPIC 04. GitHub Version Flow
-
-- [ ] **BI-037** · `P1` · `BE` · 커밋 메시지 자동 생성 로직
 
 ### EPIC 05. Agent Orchestration
 
@@ -140,6 +138,7 @@ PRD 201개 원장에 BI 번호가 없는 2026-09 이후 작업 — BYOK(#242·#3
 - [x] **BI-034** · `P0` · `BE` · preview 브랜치 생성 로직
 - [x] **BI-035** · `P0` · `BE` · 파일 변경사항 커밋 로직
 - [x] **BI-036** · `P0` · `BE` · 요청 단위 커밋 생성
+- [x] **BI-037** · `P1` · `BE` · 커밋 메시지 자동 생성 로직 — 계획 요약 제목 + `Qeploy-Task` 트레일러(Issue #599, 2026-11-18)
 - [x] **BI-038** · `P0` · `BE` · PR 생성 로직
 - [x] **BI-039** · `P0` · `BE` · PR merge 로직
 - [x] **BI-041** · `P0` · `BE` · merge 후 버전 증가 로직
@@ -336,4 +335,4 @@ U1~U7, Issue #45, Cost & Budget, Cloud Ops Agent, Issue #56(결과 승인 2단�
 3. `BI-163~165` 나머지 Project Settings(Version Policy/Deployment Defaults/Domain)를 채운다. — 다음 단위 1순위(2026-10-20 재확인: `settings/` 경로에 셋 다 없음. BI-165 는 계약 결정이 먼저 — 위 Todo 참고)
 4. ~~Issue #55(Agent 오케스트레이션 하드닝)·#57(E2E 결함 H1/M3)·#62(결과 승인 리뷰 Low 등급 잔여)를 처리한다~~ — **셋 다 2026-07-18~19 종료 확인**(2026-10-20, GitHub 이슈 상태로 재검증)
 5. ~~실제 AWS/GCP 프로비저닝(`BI-130~131` 등)은 IaC 설계가 선행되어야 하므로 후순위로 유지한다.~~ — IaC 없이 SDK 직접 호출로 **AWS 배포가 먼저 들어왔다**(2026-09-02~09-06, BI-130 Doing). 남은 것은 GCP 어댑터(BI-130)와 IaC(BI-131)
-6. 그 밖의 남은 Doing·Backlog — 커밋 메시지 자동 생성(BI-037 — preview 브랜치 커밋 메시지는 여전히 `feat: apply Qeploy Agent task <taskId>` 고정 문구)·프로젝트 컨텍스트 수집(BI-051), Preview 캐시(BI-085~087)·실행 명령 추론(BI-079 — 런타임 타입 추정 `PreviewRuntimeDetector` 는 있다), 도메인 변경·www 리디렉션(BI-142·141 — 도메인은 연결·해제만 있고 변경 경로가 없다), 운영 지표(EPIC 18, BI-196~201 — Micrometer·`MeterRegistry` 0건)는 2026-10-20 재대조에서도 상태가 그대로다
+6. 그 밖의 남은 Doing·Backlog — ~~커밋 메시지 자동 생성(BI-037)~~ — 완료(2026-11-18, #599)·프로젝트 컨텍스트 수집(BI-051), Preview 캐시(BI-085~087)·실행 명령 추론(BI-079 — 런타임 타입 추정 `PreviewRuntimeDetector` 는 있다), 도메인 변경·www 리디렉션(BI-142·141 — 도메인은 연결·해제만 있고 변경 경로가 없다), 운영 지표(EPIC 18, BI-196~201 — Micrometer·`MeterRegistry` 0건)는 2026-10-20 재대조에서도 상태가 그대로다
